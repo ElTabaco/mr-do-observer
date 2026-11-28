@@ -751,71 +751,6 @@ data:
               }
             },
             {
-              "uid": "jf-epg",
-              "title": "JellyfinGuideGrabberDown",
-              "condition": "C",
-              "data": [
-                {
-                  "refId": "A",
-                  "relativeTimeRange": {
-                    "from": 900,
-                    "to": 0
-                  },
-                  "datasourceUid": "PBFA97CFB590B2093",
-                  "model": {
-                    "refId": "A",
-                    "expr": "1 - min(kube_deployment_status_replicas_available{namespace=\"mr-do-jellyfin\", deployment=\"mr-do-jellyfin-epg\"})",
-                    "instant": true,
-                    "range": false,
-                    "intervalMs": 15000,
-                    "maxDataPoints": 43200
-                  }
-                },
-                {
-                  "refId": "C",
-                  "relativeTimeRange": {
-                    "from": 0,
-                    "to": 0
-                  },
-                  "datasourceUid": "__expr__",
-                  "model": {
-                    "refId": "C",
-                    "type": "threshold",
-                    "expression": "A",
-                    "conditions": [
-                      {
-                        "evaluator": {
-                          "type": "gt",
-                          "params": [
-                            0
-                          ]
-                        }
-                      }
-                    ]
-                  }
-                }
-              ],
-              "for": "30m",
-              "noDataState": "OK",
-              "execErrState": "Error",
-              "labels": {
-                "severity": "warning",
-                "project": "mr-jellyfin"
-              },
-              "annotations": {
-                "summary": "Live TV guide grabber (mr-do-jellyfin-epg) not ready",
-                "description": "Programme guide will run out after 3 days. kubectl -n mr-do-jellyfin logs deploy/mr-do-jellyfin-epg"
-              },
-              "isPaused": false,
-              "notification_settings": {
-                "receiver": "callmebot",
-                "group_by": [
-                  "alertname"
-                ],
-                "repeat_interval": "12h"
-              }
-            },
-            {
               "uid": "jf-gpu-plugin",
               "title": "JellyfinGPUDevicePluginDown",
               "condition": "C",
@@ -881,6 +816,12 @@ data:
               }
             }
           ]
+        }
+      ],
+      "deleteRules": [
+        {
+          "orgId": 1,
+          "uid": "jf-epg"
         }
       ]
     }
