@@ -77,17 +77,18 @@ RULES = [
      "gt", 26 * 3600, "30m", "OK", "critical",
      "No successful Jellyfin backup for more than 26 hours",
      "Daily CronJob 03:15; run scripts/backup.sh and check its log"),
-    ("jf-epg", "JellyfinGuideGrabberDown",
-     f'1 - min(kube_deployment_status_replicas_available{{{NS}, deployment="mr-do-jellyfin-epg"}})', "gt", 0, "30m",
-     "OK", "warning",
-     "Live TV guide grabber (mr-do-jellyfin-epg) not ready",
-     "Programme guide will run out after 3 days. kubectl -n mr-do-jellyfin logs deploy/mr-do-jellyfin-epg"),
     ("jf-gpu-plugin", "JellyfinGPUDevicePluginDown",
      'min(kube_daemonset_status_number_ready{namespace="kube-system", daemonset="generic-device-plugin"})',
      "lt", 1, "10m", "Alerting", "warning",
      "GPU device plugin on mr2 not ready",
      "Jellyfin cannot be (re)scheduled with the GPU. kubectl -n kube-system get pods -l "
      "app.kubernetes.io/name=generic-device-plugin"),
+]
+
+# Rules that were removed from RULES. File provisioning only upserts, so a rule dropped from the
+# list stays in Grafana's database until it is named under deleteRules.
+DELETED_RULES = [
+    "jf-epg",  # JellyfinGuideGrabberDown - Live TV removed from mr-do-jellyfin
 ]
 
 
@@ -125,6 +126,7 @@ alerting = {
     }],
     "groups": [{"orgId": 1, "name": "mr-jellyfin", "folder": "Jellyfin", "interval": "1m",
                 "rules": [rule(*r) for r in RULES]}],
+    "deleteRules": [{"orgId": 1, "uid": uid} for uid in DELETED_RULES],
 }
 
 # ---------------------------------------------------------------------------------------------
