@@ -817,11 +817,5 @@ data:
             }
           ]
         }
-      ],
-      "deleteRules": [
-        {
-          "orgId": 1,
-          "uid": "jf-epg"
-        }
       ]
     }

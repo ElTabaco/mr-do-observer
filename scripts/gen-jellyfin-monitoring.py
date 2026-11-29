@@ -87,9 +87,7 @@ RULES = [
 
 # Rules that were removed from RULES. File provisioning only upserts, so a rule dropped from the
 # list stays in Grafana's database until it is named under deleteRules.
-DELETED_RULES = [
-    "jf-epg",  # JellyfinGuideGrabberDown - Live TV removed from mr-do-jellyfin
-]
+DELETED_RULES = []
 
 
 def rule(uid, title, expr, op, thr, for_, nodata, sev, summary, desc):
@@ -126,8 +124,9 @@ alerting = {
     }],
     "groups": [{"orgId": 1, "name": "mr-jellyfin", "folder": "Jellyfin", "interval": "1m",
                 "rules": [rule(*r) for r in RULES]}],
-    "deleteRules": [{"orgId": 1, "uid": uid} for uid in DELETED_RULES],
 }
+if DELETED_RULES:
+    alerting["deleteRules"] = [{"orgId": 1, "uid": uid} for uid in DELETED_RULES]
 
 # ---------------------------------------------------------------------------------------------
 # Dashboard
