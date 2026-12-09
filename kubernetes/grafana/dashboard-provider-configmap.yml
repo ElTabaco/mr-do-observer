@@ -49,3 +49,13 @@ data:
         allowUiUpdates: true
         options:
           path: /var/lib/grafana/dashboards/media
+      - name: 'inventory'
+        orgId: 1
+        folder: 'Inventory'
+        type: file
+        disableDeletion: false
+        editable: false
+        updateIntervalSeconds: 30
+        allowUiUpdates: false
+        options:
+          path: /var/lib/grafana/dashboards/inventory

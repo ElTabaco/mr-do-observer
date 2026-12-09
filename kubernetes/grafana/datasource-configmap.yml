@@ -15,3 +15,23 @@ data:
         url: http://prometheus-service.monitoring.svc.cluster.local:9090
         isDefault: true
         editable: true
+  # Server Inventory (mr-server-management, D10): read-only role msm_grafana (SELECT on reporting.* only,
+  # default_transaction_read_only). The URL is the chart's fixed postgres Service; the password comes from the
+  # optional Secret server-inventory-grafana-db (deployment.yml). Merge only after mr-server-management is deployed.
+  server-inventory.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Server Inventory
+        type: grafana-postgresql-datasource
+        uid: server-inventory
+        access: proxy
+        url: mr-server-management-postgres.server-management.svc.cluster.local:5432
+        user: msm_grafana
+        editable: false
+        jsonData:
+          database: msm
+          sslmode: disable
+          postgresVersion: 1800
+          maxOpenConns: 2
+        secureJsonData:
+          password: $SERVER_INVENTORY_DB_PASSWORD

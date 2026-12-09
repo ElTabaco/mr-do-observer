@@ -29,6 +29,15 @@ spec:
           ports:
             - containerPort: 3000
               name: http
+          env:
+            # Password of the read-only msm_grafana role for the Server Inventory datasource. optional: Grafana
+            # starts without the Secret (that datasource then fails its health check only).
+            - name: SERVER_INVENTORY_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: server-inventory-grafana-db
+                  key: password
+                  optional: true
           resources:
             requests:
               cpu: 100m
@@ -62,6 +71,9 @@ spec:
             - name: dashboard-jellyfin
               mountPath: /var/lib/grafana/dashboards/media
               readOnly: true
+            - name: dashboard-server-inventory
+              mountPath: /var/lib/grafana/dashboards/inventory
+              readOnly: true
             # Alerting provisioning (contact point callmebot + mr-jellyfin rules). Rules route via
             # rule-level notification_settings; the notification policy tree is not provisioned.
             - name: alerting
@@ -89,6 +101,9 @@ spec:
         - name: dashboard-jellyfin
           configMap:
             name: grafana-dashboard-jellyfin
+        - name: dashboard-server-inventory
+          configMap:
+            name: grafana-dashboard-server-inventory
         - name: alerting
           configMap:
             name: grafana-alerting
