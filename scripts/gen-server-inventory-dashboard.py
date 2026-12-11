@@ -107,11 +107,33 @@ table("Recent lock audit", 0, 43, 12, 10,
 table("Recent events", 12, 43, 12, 10,
       """SELECT at, host, kind, action, task, source FROM reporting.events_recent ORDER BY id DESC LIMIT 50""",
       "Newest host events.")
+# Hardware (P2-D8, needs mr-server-management migration 0006): ram and disks are the view's text (sizes.py SQL copy);
+# a partition size uses the same decimal rule as a disk size (reporting.disks.size), '?' = no size, '-' = nothing known.
+table("Hardware", 0, 53, 24, 9,
+      """SELECT h.host, h.group_name, h.entity_type, coalesce(h.ram, '-') AS ram, coalesce(h.disks, '-') AS disks,
+                coalesce((SELECT string_agg(coalesce(s.mount, '?') || ' ' || CASE
+                              WHEN s.size_bytes IS NULL THEN '?'
+                              WHEN s.size_bytes < 1000000000 THEN ((s.size_bytes + 500000) / 1000000)::text || ' MB'
+                              WHEN (s.size_bytes + 500000000) / 1000000000 < 1000
+                                  THEN ((s.size_bytes + 500000000) / 1000000000)::text || ' GB'
+                              WHEN (s.size_bytes + 50000000000) / 100000000000 % 10 = 0
+                                  THEN ((s.size_bytes + 50000000000) / 100000000000 / 10)::text || ' TB'
+                              ELSE ((s.size_bytes + 50000000000) / 100000000000 / 10)::text || '.'
+                                   || ((s.size_bytes + 50000000000) / 100000000000 % 10)::text || ' TB' END,
+                              ', ' ORDER BY s.ord, s.mount)
+                          FROM reporting.storage s WHERE s.host = h.host), '-') AS partitions,
+                coalesce(nullif(concat_ws('; ', 'RAM ' || h.ram_source, 'disks ' || h.disk_source,
+                                          'partitions ' || h.storage_source), ''), '-') AS source
+         FROM reporting.hardware h ORDER BY h.group_name, h.host""",
+      "RAM per host (MiB below 1 GiB, else GiB with one decimal; measured MemTotal), physical disks grouped by size "
+      "(decimal units, e.g. '2x 4 TB + 500 GB'; '?' = size unknown), partitions (mount and size, decimal units) and "
+      "where each value comes from (survey = measured on the host, notes = owner notes). '-' = nothing known.")
 
 dashboard = {
     "annotations": {"list": []},
     "description": "Server inventory of the mr home lab (mr-server-management): hosts, groups, lock state, "
-                   "services, LLM servers, backups, gaps. Read-only datasource server-inventory (msm_grafana). "
+                   "services, LLM servers, backups, gaps, hardware (RAM, disks, partitions). "
+                   "Read-only datasource server-inventory (msm_grafana). "
                    "Source: ElTabaco/mr-do-observer scripts/gen-server-inventory-dashboard.py",
     "editable": False, "graphTooltip": 0, "id": None, "links": [], "liveNow": False,
     "panels": panels, "refresh": "5m", "schemaVersion": 39, "tags": ["inventory", "mr-server-management"],
