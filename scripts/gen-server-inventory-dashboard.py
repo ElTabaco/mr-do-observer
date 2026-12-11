@@ -84,12 +84,14 @@ def row(title, y, children, desc=""):
 
 
 UNLOCKED_RED = {"type": "regex", "options": {"pattern": "^UNLOCKED.*", "result": {"color": "red", "index": 1}}}
+# NULL = no successful run yet: 'never' on red (without it Grafana colours NULL with the first, green, threshold step)
+NEVER_RED = {"type": "special", "options": {"match": "null", "result": {"text": "never", "color": "red", "index": 0}}}
 BACKUP_STATUS = value_map({"ok": ("OK", "green"), "failed": ("FAILED", "red"), "running": ("RUNNING", "blue"),
                            "none": ("no backup yet", "text")})
 
 # ------------------------------------------------------------------------------------------- top row: stat tiles
 tiles = [
-    stat("Hosts", 0, 4, "SELECT count(*) AS hosts FROM reporting.hosts",
+    stat("Host count", 0, 4, "SELECT count(*) AS hosts FROM reporting.hosts",
          "Number of hosts in the inventory.", steps(("blue", None))),
     stat("Locked", 4, 4, "SELECT count(*) FILTER (WHERE state = 'LOCKED') AS locked FROM reporting.lock_state",
          "Hosts that are LOCKED (a host without a lock row counts as LOCKED).", steps(("green", None))),
@@ -102,8 +104,10 @@ tiles = [
          """SELECT round((date_part('epoch', now() - max(coalesce(finished_at, started_at))) / 3600)::numeric, 1)
                    AS hours
             FROM reporting.backup_runs WHERE status = 'ok'""",
-         "Hours since the newest successful nightly pg_dump (green < 26 h, orange < 50 h, red otherwise).",
-         steps(("green", None), ("orange", 26), ("red", 50)), unit="h", decimals=1, no_value="never"),
+         "Hours since the newest successful nightly pg_dump (green < 26 h, orange < 50 h, red otherwise; "
+         "'never' in red when no run has succeeded yet).",
+         steps(("green", None), ("orange", 26), ("red", 50)), unit="h", decimals=1, mappings=[NEVER_RED],
+         no_value="never"),
     stat("Last backup status", 20, 4,
          """SELECT coalesce((SELECT status FROM reporting.backup_runs ORDER BY started_at DESC LIMIT 1), 'none')
                    AS status""",
@@ -133,21 +137,22 @@ LEFT JOIN reporting.lock_state l ON l.host = h.name
 ORDER BY h.group_name, h.name
 """
 hosts = table(
-    "Hosts", 0, 4, 24, 16, HOSTS_SQL,
+    "Hosts", 0, 4, 24, 12, HOSTS_SQL,
     "One row per host. OS = name and version; CPU = model, physical cores (C) / threads (T); RAM = measured memory; "
     "Disk = physical disks grouped by size (decimal units, '?' = size unknown); Lock = LOCKED, or UNLOCKED with the "
     "task; Gaps = number of required facts still missing (green 0, orange 1-2, red 3+). '-' = not known.",
-    # fixed widths for the short columns; CPU takes the rest (long cells: hover / inspect shows the full text)
-    [field("Host", custom__width=190),
-     field("Group", custom__width=100),
-     field("Role", custom__width=200),
-     field("IP", custom__width=120),
-     field("OS", custom__width=150),
-     field("RAM", unit="bytes", decimals=1, custom__width=90),
-     field("Disk", custom__width=170),
-     coloured("Lock", [value_map({"LOCKED": (None, "green")}), UNLOCKED_RED], custom__width=200),
+    # fixed widths for the short columns (895 px); CPU and Lock share the rest (>= 165 px each in the ~1230 px table of
+    # a 1366 px laptop; long cells: hover / inspect shows the full text)
+    [field("Host", custom__width=140),
+     field("Group", custom__width=85),
+     field("Role", custom__width=175),
+     field("IP", custom__width=110),
+     field("OS", custom__width=110),
+     field("RAM", unit="bytes", decimals=1, custom__width=80),
+     field("Disk", custom__width=135),
+     coloured("Lock", [value_map({"LOCKED": (None, "green")}), UNLOCKED_RED]),
      field("Gaps", custom__cellOptions={"type": "color-text"}, color={"mode": "thresholds"},
-           thresholds=steps(("green", None), ("orange", 1), ("red", 3)), custom__width=70)])
+           thresholds=steps(("green", None), ("orange", 1), ("red", 3)), custom__width=60)])
 
 # ------------------------------------------------------------------------------------------- collapsed detail rows
 GAP_LABEL = """CASE fact WHEN 'hardware.cpu' THEN 'CPU' WHEN 'hardware.memory_mb' THEN 'RAM'
@@ -170,7 +175,7 @@ detail = [
                   FROM reporting.storage WHERE mount IS NULL OR mount NOT LIKE '/sys/%'
                   ORDER BY group_name, host, ord, mount""",
                "Mounted partitions (decimal units; /sys/* pseudo mounts hidden). Source as for disks.",
-               [field("FS", custom__width=80), field("Size", unit="decbytes", decimals=0, custom__width=90),
+               [field("FS", custom__width=80), field("Size", unit="decbytes", custom__width=90),
                 field("Source", custom__width=80)])),
     ]),
     ("Gaps", "Required facts that are still missing.", [
@@ -198,7 +203,7 @@ detail = [
         (table("LLM server records", 0, 0, 24, 6,
                """SELECT host AS "Host", model AS "Model", context_length AS "Context", endpoint AS "Endpoint",
                          CASE llm_active WHEN true THEN 'yes' WHEN false THEN 'no' END AS "Active"
-                  FROM reporting.llm_servers ORDER BY host""",
+                  FROM reporting.llm_servers ORDER BY host, record_name""",
                "Model, context window (tokens), endpoint and whether the LLM workload is active.",
                [field("Context", unit="locale", decimals=0, custom__width=100),
                 coloured("Active", [value_map({"yes": (None, "green"), "no": (None, "text")})], custom__width=80)])),
@@ -227,8 +232,8 @@ dashboard = {
                    "details. Read-only datasource server-inventory (msm_grafana). "
                    "Source: ElTabaco/mr-do-observer scripts/gen-server-inventory-dashboard.py",
     "editable": False, "graphTooltip": 0, "id": None, "links": [], "liveNow": False,
-    "panels": panels, "refresh": "5m", "schemaVersion": 39, "tags": ["inventory", "mr-server-management"],
-    "templating": {"list": []}, "time": {"from": "now-24h", "to": "now"}, "timepicker": {"hidden": True},
+    "panels": panels, "refresh": "1m", "schemaVersion": 39, "tags": ["inventory", "mr-server-management"],
+    "templating": {"list": []}, "time": {"from": "now-24h", "to": "now"}, "timepicker": {},
     "timezone": "browser", "title": "Server Inventory", "uid": "server-inventory-overview", "version": 1,
 }
 

@@ -20,7 +20,7 @@ data:
       "panels": [
         {
           "type": "stat",
-          "title": "Hosts",
+          "title": "Host count",
           "id": 1,
           "description": "Number of hosts in the inventory.",
           "datasource": {
@@ -290,7 +290,7 @@ data:
           "type": "stat",
           "title": "Last backup age",
           "id": 5,
-          "description": "Hours since the newest successful nightly pg_dump (green < 26 h, orange < 50 h, red otherwise).",
+          "description": "Hours since the newest successful nightly pg_dump (green < 26 h, orange < 50 h, red otherwise; 'never' in red when no run has succeeded yet).",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "server-inventory"
@@ -325,7 +325,19 @@ data:
                   }
                 ]
               },
-              "mappings": [],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "never",
+                      "color": "red",
+                      "index": 0
+                    }
+                  }
+                }
+              ],
               "noValue": "never"
             },
             "overrides": []
@@ -461,7 +473,7 @@ data:
             "uid": "server-inventory"
           },
           "gridPos": {
-            "h": 16,
+            "h": 12,
             "w": 24,
             "x": 0,
             "y": 4
@@ -497,7 +509,7 @@ data:
                 "properties": [
                   {
                     "id": "custom.width",
-                    "value": 190
+                    "value": 140
                   }
                 ]
               },
@@ -509,7 +521,7 @@ data:
                 "properties": [
                   {
                     "id": "custom.width",
-                    "value": 100
+                    "value": 85
                   }
                 ]
               },
@@ -521,7 +533,7 @@ data:
                 "properties": [
                   {
                     "id": "custom.width",
-                    "value": 200
+                    "value": 175
                   }
                 ]
               },
@@ -533,7 +545,7 @@ data:
                 "properties": [
                   {
                     "id": "custom.width",
-                    "value": 120
+                    "value": 110
                   }
                 ]
               },
@@ -545,7 +557,7 @@ data:
                 "properties": [
                   {
                     "id": "custom.width",
-                    "value": 150
+                    "value": 110
                   }
                 ]
               },
@@ -565,7 +577,7 @@ data:
                   },
                   {
                     "id": "custom.width",
-                    "value": 90
+                    "value": 80
                   }
                 ]
               },
@@ -577,7 +589,7 @@ data:
                 "properties": [
                   {
                     "id": "custom.width",
-                    "value": 170
+                    "value": 135
                   }
                 ]
               },
@@ -616,10 +628,6 @@ data:
                         }
                       }
                     ]
-                  },
-                  {
-                    "id": "custom.width",
-                    "value": 200
                   }
                 ]
               },
@@ -663,7 +671,7 @@ data:
                   },
                   {
                     "id": "custom.width",
-                    "value": 70
+                    "value": 60
                   }
                 ]
               }
@@ -704,7 +712,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 20
+            "y": 16
           },
           "panels": [
             {
@@ -720,7 +728,7 @@ data:
                 "h": 9,
                 "w": 12,
                 "x": 0,
-                "y": 21
+                "y": 17
               },
               "fieldConfig": {
                 "defaults": {
@@ -821,7 +829,7 @@ data:
                 "h": 9,
                 "w": 12,
                 "x": 12,
-                "y": 21
+                "y": 17
               },
               "fieldConfig": {
                 "defaults": {
@@ -867,10 +875,6 @@ data:
                       {
                         "id": "unit",
                         "value": "decbytes"
-                      },
-                      {
-                        "id": "decimals",
-                        "value": 0
                       },
                       {
                         "id": "custom.width",
@@ -929,7 +933,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 21
+            "y": 17
           },
           "panels": [
             {
@@ -945,7 +949,7 @@ data:
                 "h": 8,
                 "w": 24,
                 "x": 0,
-                "y": 22
+                "y": 18
               },
               "fieldConfig": {
                 "defaults": {
@@ -1021,7 +1025,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 22
+            "y": 18
           },
           "panels": [
             {
@@ -1037,7 +1041,7 @@ data:
                 "h": 10,
                 "w": 24,
                 "x": 0,
-                "y": 23
+                "y": 19
               },
               "fieldConfig": {
                 "defaults": {
@@ -1100,7 +1104,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 23
+            "y": 19
           },
           "panels": [
             {
@@ -1116,7 +1120,7 @@ data:
                 "h": 8,
                 "w": 24,
                 "x": 0,
-                "y": 24
+                "y": 20
               },
               "fieldConfig": {
                 "defaults": {
@@ -1252,7 +1256,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 24
+            "y": 20
           },
           "panels": [
             {
@@ -1268,7 +1272,7 @@ data:
                 "h": 6,
                 "w": 24,
                 "x": 0,
-                "y": 25
+                "y": 21
               },
               "fieldConfig": {
                 "defaults": {
@@ -1372,7 +1376,7 @@ data:
                   "format": "table",
                   "rawQuery": true,
                   "editorMode": "code",
-                  "rawSql": "SELECT host AS \"Host\", model AS \"Model\", context_length AS \"Context\", endpoint AS \"Endpoint\", CASE llm_active WHEN true THEN 'yes' WHEN false THEN 'no' END AS \"Active\" FROM reporting.llm_servers ORDER BY host"
+                  "rawSql": "SELECT host AS \"Host\", model AS \"Model\", context_length AS \"Context\", endpoint AS \"Endpoint\", CASE llm_active WHEN true THEN 'yes' WHEN false THEN 'no' END AS \"Active\" FROM reporting.llm_servers ORDER BY host, record_name"
                 }
               ]
             }
@@ -1388,7 +1392,7 @@ data:
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 25
+            "y": 21
           },
           "panels": [
             {
@@ -1404,7 +1408,7 @@ data:
                 "h": 7,
                 "w": 24,
                 "x": 0,
-                "y": 26
+                "y": 22
               },
               "fieldConfig": {
                 "defaults": {
@@ -1471,7 +1475,7 @@ data:
           ]
         }
       ],
-      "refresh": "5m",
+      "refresh": "1m",
       "schemaVersion": 39,
       "tags": [
         "inventory",
@@ -1484,9 +1488,7 @@ data:
         "from": "now-24h",
         "to": "now"
       },
-      "timepicker": {
-        "hidden": true
-      },
+      "timepicker": {},
       "timezone": "browser",
       "title": "Server Inventory",
       "uid": "server-inventory-overview",
