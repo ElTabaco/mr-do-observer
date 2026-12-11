@@ -11,7 +11,7 @@ data:
       "annotations": {
         "list": []
       },
-      "description": "Server inventory of the mr home lab (mr-server-management): hosts, groups, lock state, services, LLM servers, backups, gaps, hardware (RAM, disks, partitions). Read-only datasource server-inventory (msm_grafana). Source: ElTabaco/mr-do-observer scripts/gen-server-inventory-dashboard.py",
+      "description": "Server inventory of the mr home lab (mr-server-management): host counts, lock and backup state, one table with every host (group, role, IP, OS, CPU, RAM, disk, lock, gaps) and collapsed details. Read-only datasource server-inventory (msm_grafana). Source: ElTabaco/mr-do-observer scripts/gen-server-inventory-dashboard.py",
       "editable": false,
       "graphTooltip": 0,
       "id": null,
@@ -19,27 +19,26 @@ data:
       "liveNow": false,
       "panels": [
         {
-          "type": "bargauge",
-          "title": "Hosts per group",
+          "type": "stat",
+          "title": "Host count",
           "id": 1,
-          "description": "Number of hosts in each group.",
+          "description": "Number of hosts in the inventory.",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "server-inventory"
           },
           "gridPos": {
-            "h": 8,
-            "w": 8,
+            "h": 4,
+            "w": 4,
             "x": 0,
             "y": 0
           },
           "fieldConfig": {
             "defaults": {
-              "min": 0,
+              "unit": "none",
               "decimals": 0,
               "color": {
-                "mode": "fixed",
-                "fixedColor": "blue"
+                "mode": "thresholds"
               },
               "thresholds": {
                 "mode": "absolute",
@@ -49,20 +48,26 @@ data:
                     "value": null
                   }
                 ]
-              }
+              },
+              "mappings": []
             },
             "overrides": []
           },
           "options": {
-            "orientation": "horizontal",
-            "displayMode": "basic",
-            "showUnfilled": true,
-            "valueMode": "color",
             "reduceOptions": {
-              "calcs": [],
-              "fields": "",
-              "values": true
-            }
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "orientation": "auto",
+            "textMode": "value",
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": true,
+            "showPercentChange": false
           },
           "targets": [
             {
@@ -74,90 +79,129 @@ data:
               "format": "table",
               "rawQuery": true,
               "editorMode": "code",
-              "rawSql": "SELECT group_name, count(*) AS hosts FROM reporting.hosts GROUP BY group_name ORDER BY group_name"
+              "rawSql": "SELECT count(*) AS hosts FROM reporting.hosts"
             }
           ]
         },
         {
-          "type": "table",
-          "title": "Lock state",
+          "type": "stat",
+          "title": "Locked",
           "id": 2,
-          "description": "Current lock state per host (a host without a lock row counts as LOCKED).",
+          "description": "Hosts that are LOCKED (a host without a lock row counts as LOCKED).",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "server-inventory"
           },
           "gridPos": {
-            "h": 8,
-            "w": 8,
+            "h": 4,
+            "w": 4,
+            "x": 4,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "mappings": []
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "orientation": "auto",
+            "textMode": "value",
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": true,
+            "showPercentChange": false
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "server-inventory"
+              },
+              "refId": "A",
+              "format": "table",
+              "rawQuery": true,
+              "editorMode": "code",
+              "rawSql": "SELECT count(*) FILTER (WHERE state = 'LOCKED') AS locked FROM reporting.lock_state"
+            }
+          ]
+        },
+        {
+          "type": "stat",
+          "title": "Unlocked",
+          "id": 3,
+          "description": "Hosts unlocked for a task right now (red when any). The task is in the Lock column of the Hosts table.",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "server-inventory"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 4,
             "x": 8,
             "y": 0
           },
           "fieldConfig": {
             "defaults": {
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true
+              "unit": "none",
+              "decimals": 0,
+              "color": {
+                "mode": "thresholds"
               },
-              "mappings": [],
               "thresholds": {
                 "mode": "absolute",
                 "steps": [
                   {
-                    "color": "text",
+                    "color": "green",
                     "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "state"
-                },
-                "properties": [
-                  {
-                    "id": "custom.cellOptions",
-                    "value": {
-                      "type": "color-text"
-                    }
                   },
                   {
-                    "id": "mappings",
-                    "value": [
-                      {
-                        "type": "value",
-                        "options": {
-                          "LOCKED": {
-                            "color": "green",
-                            "index": 0
-                          },
-                          "UNLOCKED": {
-                            "color": "red",
-                            "index": 1
-                          }
-                        }
-                      }
-                    ]
+                    "color": "red",
+                    "value": 1
                   }
                 ]
-              }
-            ]
+              },
+              "mappings": []
+            },
+            "overrides": []
           },
           "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false,
-              "reducer": [
-                "sum"
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
               ],
               "fields": ""
-            }
+            },
+            "orientation": "auto",
+            "textMode": "value",
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": true,
+            "showPercentChange": false
           },
           "targets": [
             {
@@ -169,102 +213,64 @@ data:
               "format": "table",
               "rawQuery": true,
               "editorMode": "code",
-              "rawSql": "SELECT host, state, unlocked_for, unlocked_at_text AS unlocked_at, lock_seq FROM reporting.lock_state ORDER BY state DESC, host"
+              "rawSql": "SELECT count(*) FILTER (WHERE state <> 'LOCKED') AS unlocked FROM reporting.lock_state"
             }
           ]
         },
         {
-          "type": "table",
-          "title": "Last backup",
-          "id": 3,
-          "description": "Newest runs of the nightly pg_dump CronJob (newest first).",
+          "type": "stat",
+          "title": "Hosts with gaps",
+          "id": 4,
+          "description": "Hosts with at least one required fact missing; see the Gaps row.",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "server-inventory"
           },
           "gridPos": {
-            "h": 8,
-            "w": 8,
-            "x": 16,
+            "h": 4,
+            "w": 4,
+            "x": 12,
             "y": 0
           },
           "fieldConfig": {
             "defaults": {
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true
+              "unit": "none",
+              "decimals": 0,
+              "color": {
+                "mode": "thresholds"
               },
-              "mappings": [],
               "thresholds": {
                 "mode": "absolute",
                 "steps": [
                   {
-                    "color": "text",
+                    "color": "green",
                     "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "status"
-                },
-                "properties": [
-                  {
-                    "id": "custom.cellOptions",
-                    "value": {
-                      "type": "color-text"
-                    }
                   },
                   {
-                    "id": "mappings",
-                    "value": [
-                      {
-                        "type": "value",
-                        "options": {
-                          "ok": {
-                            "color": "green",
-                            "index": 0
-                          },
-                          "failed": {
-                            "color": "red",
-                            "index": 1
-                          }
-                        }
-                      }
-                    ]
+                    "color": "orange",
+                    "value": 1
                   }
                 ]
               },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "size_bytes"
-                },
-                "properties": [
-                  {
-                    "id": "unit",
-                    "value": "bytes"
-                  }
-                ]
-              }
-            ]
+              "mappings": []
+            },
+            "overrides": []
           },
           "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false,
-              "reducer": [
-                "sum"
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
               ],
               "fields": ""
-            }
+            },
+            "orientation": "auto",
+            "textMode": "value",
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": true,
+            "showPercentChange": false
           },
           "targets": [
             {
@@ -276,24 +282,201 @@ data:
               "format": "table",
               "rawQuery": true,
               "editorMode": "code",
-              "rawSql": "SELECT started_at, finished_at, status, file_name, size_bytes, message FROM reporting.backup_runs ORDER BY started_at DESC LIMIT 5"
+              "rawSql": "SELECT count(DISTINCT host) AS hosts FROM reporting.gaps"
+            }
+          ]
+        },
+        {
+          "type": "stat",
+          "title": "Last backup age",
+          "id": 5,
+          "description": "Hours since the newest successful nightly pg_dump (green < 26 h, orange < 50 h, red otherwise; 'never' in red when no run has succeeded yet).",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "server-inventory"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 16,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "h",
+              "decimals": 1,
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 26
+                  },
+                  {
+                    "color": "red",
+                    "value": 50
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "never",
+                      "color": "red",
+                      "index": 0
+                    }
+                  }
+                }
+              ],
+              "noValue": "never"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "orientation": "auto",
+            "textMode": "value",
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": true,
+            "showPercentChange": false
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "server-inventory"
+              },
+              "refId": "A",
+              "format": "table",
+              "rawQuery": true,
+              "editorMode": "code",
+              "rawSql": "SELECT round((date_part('epoch', now() - max(coalesce(finished_at, started_at))) / 3600)::numeric, 1) AS hours FROM reporting.backup_runs WHERE status = 'ok'"
+            }
+          ]
+        },
+        {
+          "type": "stat",
+          "title": "Last backup status",
+          "id": 6,
+          "description": "Status of the newest backup run (OK / FAILED / RUNNING); details in the Backups row.",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "server-inventory"
+          },
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 20,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "ok": {
+                      "text": "OK",
+                      "color": "green",
+                      "index": 0
+                    },
+                    "failed": {
+                      "text": "FAILED",
+                      "color": "red",
+                      "index": 1
+                    },
+                    "running": {
+                      "text": "RUNNING",
+                      "color": "blue",
+                      "index": 2
+                    },
+                    "none": {
+                      "text": "no backup yet",
+                      "color": "text",
+                      "index": 3
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "/.*/"
+            },
+            "orientation": "auto",
+            "textMode": "value",
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": true,
+            "showPercentChange": false
+          },
+          "targets": [
+            {
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "server-inventory"
+              },
+              "refId": "A",
+              "format": "table",
+              "rawQuery": true,
+              "editorMode": "code",
+              "rawSql": "SELECT coalesce((SELECT status FROM reporting.backup_runs ORDER BY started_at DESC LIMIT 1), 'none') AS status"
             }
           ]
         },
         {
           "type": "table",
           "title": "Hosts",
-          "id": 4,
-          "description": "Every host with group, type, role, primary IP, aliases and lock state.",
+          "id": 7,
+          "description": "One row per host. OS = name and version; CPU = model, physical cores (C) / threads (T); RAM = measured memory; Disk = physical disks grouped by size (decimal units, '?' = size unknown); Lock = LOCKED, or UNLOCKED with the task; Gaps = number of required facts still missing (green 0, orange 1-2, red 3+). '-' = not known.",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "server-inventory"
           },
           "gridPos": {
-            "h": 10,
+            "h": 12,
             "w": 24,
             "x": 0,
-            "y": 8
+            "y": 4
           },
           "fieldConfig": {
             "defaults": {
@@ -302,8 +485,10 @@ data:
                 "cellOptions": {
                   "type": "auto"
                 },
-                "filterable": true
+                "filterable": true,
+                "inspect": true
               },
+              "noValue": "-",
               "mappings": [],
               "thresholds": {
                 "mode": "absolute",
@@ -319,7 +504,99 @@ data:
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "lock_state"
+                  "options": "Host"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 140
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Group"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 85
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Role"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 175
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "IP"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 110
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "OS"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 110
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "RAM"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "bytes"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 1
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Disk"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 135
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Lock"
                 },
                 "properties": [
                   {
@@ -337,8 +614,14 @@ data:
                           "LOCKED": {
                             "color": "green",
                             "index": 0
-                          },
-                          "UNLOCKED": {
+                          }
+                        }
+                      },
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^UNLOCKED.*",
+                          "result": {
                             "color": "red",
                             "index": 1
                           }
@@ -347,74 +630,11 @@ data:
                     ]
                   }
                 ]
-              }
-            ]
-          },
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false,
-              "reducer": [
-                "sum"
-              ],
-              "fields": ""
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "grafana-postgresql-datasource",
-                "uid": "server-inventory"
               },
-              "refId": "A",
-              "format": "table",
-              "rawQuery": true,
-              "editorMode": "code",
-              "rawSql": "SELECT name, group_name, entity_type, role, status, primary_ip, array_to_string(aliases, ', ') AS aliases, lock_state, purpose_restriction, is_container_host, updated_at FROM reporting.hosts ORDER BY group_name, name"
-            }
-          ]
-        },
-        {
-          "type": "table",
-          "title": "Groups and usage rules",
-          "id": 5,
-          "description": "Groups with their usage rule; HARD = the group has a hard restriction (text in hard_restriction).",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "server-inventory"
-          },
-          "gridPos": {
-            "h": 9,
-            "w": 12,
-            "x": 0,
-            "y": 18
-          },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "text",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": [
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "hard"
+                  "options": "Gaps"
                 },
                 "properties": [
                   {
@@ -424,18 +644,34 @@ data:
                     }
                   },
                   {
-                    "id": "mappings",
-                    "value": [
-                      {
-                        "type": "value",
-                        "options": {
-                          "HARD": {
-                            "color": "red",
-                            "index": 0
-                          }
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "green",
+                          "value": null
+                        },
+                        {
+                          "color": "orange",
+                          "value": 1
+                        },
+                        {
+                          "color": "red",
+                          "value": 3
                         }
-                      }
-                    ]
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 60
                   }
                 ]
               }
@@ -462,384 +698,784 @@ data:
               "format": "table",
               "rawQuery": true,
               "editorMode": "code",
-              "rawSql": "SELECT name, CASE WHEN coalesce(hard_restriction, '') <> '' THEN 'HARD' ELSE '' END AS hard, hard_restriction, usage_rule, description, host_count FROM reporting.groups ORDER BY sort_order, name"
+              "rawSql": "SELECT h.name AS \"Host\", h.group_name AS \"Group\", h.role AS \"Role\", h.primary_ip AS \"IP\", nullif(concat_ws(' ', o.os_name, o.os_version), '') AS \"OS\", nullif(concat_ws(' · ', nullif(btrim(regexp_replace( regexp_replace(hw.cpu, '\\((R|TM|r|tm)\\)|\\mCPU\\M|@ *[0-9.]+ *GHz|\\s+(with|w/) Radeon[ A-Za-z0-9]*Graphics', '', 'g'), '\\s+', ' ', 'g')), ''), nullif(concat_ws('/', hw.cpu_cores || 'C', hw.cpu_threads || 'T'), '')), '') AS \"CPU\", hw.memory_mb::bigint * 1048576 AS \"RAM\", hw.disks AS \"Disk\", CASE WHEN l.state = 'LOCKED' THEN 'LOCKED' ELSE concat_ws(' · ', l.state, l.unlocked_for) END AS \"Lock\", (SELECT count(*) FROM reporting.gaps g WHERE g.host = h.name) AS \"Gaps\" FROM reporting.hosts h LEFT JOIN reporting.os o ON o.host = h.name LEFT JOIN reporting.hardware hw ON hw.host = h.name LEFT JOIN reporting.lock_state l ON l.host = h.name ORDER BY h.group_name, h.name"
             }
           ]
         },
         {
-          "type": "table",
-          "title": "Gaps per host",
-          "id": 6,
-          "description": "Required facts of the host's entity type that are still missing.",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "server-inventory"
-          },
+          "type": "row",
+          "title": "Disks & partitions",
+          "id": 15,
+          "collapsed": true,
+          "description": "Physical disks and mounted partitions per host.",
           "gridPos": {
-            "h": 9,
-            "w": 12,
-            "x": 12,
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 16
+          },
+          "panels": [
+            {
+              "type": "table",
+              "title": "Disks",
+              "id": 8,
+              "description": "Physical disks (size in decimal units, '?' = unknown). Source: survey = measured on the host, notes = owner notes.",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "server-inventory"
+              },
+              "gridPos": {
+                "h": 9,
+                "w": 12,
+                "x": 0,
+                "y": 17
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "noValue": "-",
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Kind"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 70
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Size"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 90
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Source"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 80
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "showHeader": true,
+                "cellHeight": "sm",
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ],
+                  "fields": ""
+                }
+              },
+              "targets": [
+                {
+                  "datasource": {
+                    "type": "grafana-postgresql-datasource",
+                    "uid": "server-inventory"
+                  },
+                  "refId": "A",
+                  "format": "table",
+                  "rawQuery": true,
+                  "editorMode": "code",
+                  "rawSql": "SELECT host AS \"Host\", name AS \"Device\", model AS \"Model\", kind AS \"Kind\", size AS \"Size\", source AS \"Source\" FROM reporting.disks ORDER BY group_name, host, ord"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "title": "Partitions",
+              "id": 9,
+              "description": "Mounted partitions (decimal units; /sys/* pseudo mounts hidden). Source as for disks.",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "server-inventory"
+              },
+              "gridPos": {
+                "h": 9,
+                "w": 12,
+                "x": 12,
+                "y": 17
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "noValue": "-",
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "FS"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 80
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Size"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "decbytes"
+                      },
+                      {
+                        "id": "custom.width",
+                        "value": 90
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Source"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 80
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "showHeader": true,
+                "cellHeight": "sm",
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ],
+                  "fields": ""
+                }
+              },
+              "targets": [
+                {
+                  "datasource": {
+                    "type": "grafana-postgresql-datasource",
+                    "uid": "server-inventory"
+                  },
+                  "refId": "A",
+                  "format": "table",
+                  "rawQuery": true,
+                  "editorMode": "code",
+                  "rawSql": "SELECT host AS \"Host\", mount AS \"Mount\", fs AS \"FS\", size_bytes AS \"Size\", source AS \"Source\" FROM reporting.storage WHERE mount IS NULL OR mount NOT LIKE '/sys/%' ORDER BY group_name, host, ord, mount"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "row",
+          "title": "Gaps",
+          "id": 16,
+          "collapsed": true,
+          "description": "Required facts that are still missing.",
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 17
+          },
+          "panels": [
+            {
+              "type": "table",
+              "title": "Missing facts",
+              "id": 10,
+              "description": "Per host, the required facts of its type that nobody has recorded yet (most gaps first).",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "server-inventory"
+              },
+              "gridPos": {
+                "h": 8,
+                "w": 24,
+                "x": 0,
+                "y": 18
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "noValue": "-",
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Host"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 220
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "showHeader": true,
+                "cellHeight": "sm",
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ],
+                  "fields": ""
+                }
+              },
+              "targets": [
+                {
+                  "datasource": {
+                    "type": "grafana-postgresql-datasource",
+                    "uid": "server-inventory"
+                  },
+                  "refId": "A",
+                  "format": "table",
+                  "rawQuery": true,
+                  "editorMode": "code",
+                  "rawSql": "SELECT host AS \"Host\", string_agg(CASE fact WHEN 'hardware.cpu' THEN 'CPU' WHEN 'hardware.memory_mb' THEN 'RAM' WHEN 'os.os_name' THEN 'OS name' WHEN 'os.os_version' THEN 'OS version' WHEN 'os.kernel' THEN 'kernel' WHEN 'interface.mac' THEN 'MAC address' WHEN 'disk>=1' THEN 'disks' WHEN 'storage>=1' THEN 'partitions' WHEN 'storage.size_bytes' THEN 'partition size' ELSE fact END, ', ' ORDER BY fact) AS \"Missing\" FROM reporting.gaps GROUP BY host ORDER BY count(*) DESC, host"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "row",
+          "title": "Lock audit",
+          "id": 17,
+          "collapsed": true,
+          "description": "Lock journal.",
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
             "y": 18
           },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "text",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false,
-              "reducer": [
-                "sum"
-              ],
-              "fields": ""
-            }
-          },
-          "targets": [
+          "panels": [
             {
+              "type": "table",
+              "title": "Lock changes (newest 50)",
+              "id": 11,
+              "description": "Newest unlock / relock / import rows of the lock journal.",
               "datasource": {
                 "type": "grafana-postgresql-datasource",
                 "uid": "server-inventory"
               },
-              "refId": "A",
-              "format": "table",
-              "rawQuery": true,
-              "editorMode": "code",
-              "rawSql": "SELECT host, entity_type, count(*) AS missing, string_agg(fact, ', ' ORDER BY fact) AS facts FROM reporting.gaps GROUP BY host, entity_type ORDER BY missing DESC, host"
+              "gridPos": {
+                "h": 10,
+                "w": 24,
+                "x": 0,
+                "y": 19
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "noValue": "-",
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  }
+                },
+                "overrides": []
+              },
+              "options": {
+                "showHeader": true,
+                "cellHeight": "sm",
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ],
+                  "fields": ""
+                }
+              },
+              "targets": [
+                {
+                  "datasource": {
+                    "type": "grafana-postgresql-datasource",
+                    "uid": "server-inventory"
+                  },
+                  "refId": "A",
+                  "format": "table",
+                  "rawQuery": true,
+                  "editorMode": "code",
+                  "rawSql": "SELECT ts_text AS \"Time\", host_text AS \"Host\", action AS \"Action\", by_user AS \"By\", task AS \"Task\" FROM reporting.lock_audit_recent ORDER BY seq DESC LIMIT 50"
+                }
+              ]
             }
           ]
         },
         {
-          "type": "table",
-          "title": "Services and endpoints",
-          "id": 7,
-          "description": "Services with host, Argo CD app, endpoint, LoadBalancer IP and port.",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "server-inventory"
-          },
+          "type": "row",
+          "title": "Backups",
+          "id": 18,
+          "collapsed": true,
+          "description": "Nightly pg_dump runs.",
           "gridPos": {
-            "h": 8,
+            "h": 1,
             "w": 24,
             "x": 0,
-            "y": 27
+            "y": 19
           },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "text",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false,
-              "reducer": [
-                "sum"
-              ],
-              "fields": ""
-            }
-          },
-          "targets": [
+          "panels": [
             {
+              "type": "table",
+              "title": "Backup runs (newest 10)",
+              "id": 12,
+              "description": "Newest runs of the nightly pg_dump CronJob.",
               "datasource": {
                 "type": "grafana-postgresql-datasource",
                 "uid": "server-inventory"
               },
-              "refId": "A",
-              "format": "table",
-              "rawQuery": true,
-              "editorMode": "code",
-              "rawSql": "SELECT name, kind, host, namespace, argo_app, endpoint_url, lb_ip, port, protocol, status FROM reporting.services ORDER BY name"
+              "gridPos": {
+                "h": 8,
+                "w": 24,
+                "x": 0,
+                "y": 20
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "noValue": "-",
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Status"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "color-text"
+                        }
+                      },
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "value",
+                            "options": {
+                              "ok": {
+                                "text": "OK",
+                                "color": "green",
+                                "index": 0
+                              },
+                              "failed": {
+                                "text": "FAILED",
+                                "color": "red",
+                                "index": 1
+                              },
+                              "running": {
+                                "text": "RUNNING",
+                                "color": "blue",
+                                "index": 2
+                              },
+                              "none": {
+                                "text": "no backup yet",
+                                "color": "text",
+                                "index": 3
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Size"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "bytes"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 1
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Started"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "dateTimeAsLocal"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "showHeader": true,
+                "cellHeight": "sm",
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ],
+                  "fields": ""
+                }
+              },
+              "targets": [
+                {
+                  "datasource": {
+                    "type": "grafana-postgresql-datasource",
+                    "uid": "server-inventory"
+                  },
+                  "refId": "A",
+                  "format": "table",
+                  "rawQuery": true,
+                  "editorMode": "code",
+                  "rawSql": "SELECT started_at AS \"Started\", status AS \"Status\", size_bytes AS \"Size\", message AS \"Message\" FROM reporting.backup_runs ORDER BY started_at DESC LIMIT 10"
+                }
+              ]
             }
           ]
         },
         {
-          "type": "table",
+          "type": "row",
           "title": "LLM servers",
-          "id": 8,
-          "description": "LLM server records per host.",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "server-inventory"
-          },
+          "id": 19,
+          "collapsed": true,
+          "description": "LLM server records.",
           "gridPos": {
-            "h": 8,
+            "h": 1,
             "w": 24,
             "x": 0,
-            "y": 35
+            "y": 20
           },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "text",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false,
-              "reducer": [
-                "sum"
-              ],
-              "fields": ""
-            }
-          },
-          "targets": [
+          "panels": [
             {
+              "type": "table",
+              "title": "LLM server records",
+              "id": 13,
+              "description": "Model, context window (tokens), endpoint and whether the LLM workload is active.",
               "datasource": {
                 "type": "grafana-postgresql-datasource",
                 "uid": "server-inventory"
               },
-              "refId": "A",
-              "format": "table",
-              "rawQuery": true,
-              "editorMode": "code",
-              "rawSql": "SELECT host, record_name, model, quantization, backend, context_length, endpoint, state, llm_active, workload_lock FROM reporting.llm_servers ORDER BY host, record_name"
-            }
-          ]
-        },
-        {
-          "type": "table",
-          "title": "Recent lock audit",
-          "id": 9,
-          "description": "Newest lock journal rows (unlock / relock / import).",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "server-inventory"
-          },
-          "gridPos": {
-            "h": 10,
-            "w": 12,
-            "x": 0,
-            "y": 43
-          },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true
+              "gridPos": {
+                "h": 6,
+                "w": 24,
+                "x": 0,
+                "y": 21
               },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
+              "fieldConfig": {
+                "defaults": {
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "noValue": "-",
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  }
+                },
+                "overrides": [
                   {
-                    "color": "text",
-                    "value": null
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Context"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "locale"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 0
+                      },
+                      {
+                        "id": "custom.width",
+                        "value": 100
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Active"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "color-text"
+                        }
+                      },
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "value",
+                            "options": {
+                              "yes": {
+                                "color": "green",
+                                "index": 0
+                              },
+                              "no": {
+                                "color": "text",
+                                "index": 1
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "custom.width",
+                        "value": 80
+                      }
+                    ]
                   }
                 ]
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false,
-              "reducer": [
-                "sum"
-              ],
-              "fields": ""
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "grafana-postgresql-datasource",
-                "uid": "server-inventory"
               },
-              "refId": "A",
-              "format": "table",
-              "rawQuery": true,
-              "editorMode": "code",
-              "rawSql": "SELECT seq, ts_text AS ts, action, host_text AS host, by_user, task, previous_state, source FROM reporting.lock_audit_recent ORDER BY seq DESC LIMIT 50"
+              "options": {
+                "showHeader": true,
+                "cellHeight": "sm",
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ],
+                  "fields": ""
+                }
+              },
+              "targets": [
+                {
+                  "datasource": {
+                    "type": "grafana-postgresql-datasource",
+                    "uid": "server-inventory"
+                  },
+                  "refId": "A",
+                  "format": "table",
+                  "rawQuery": true,
+                  "editorMode": "code",
+                  "rawSql": "SELECT host AS \"Host\", model AS \"Model\", context_length AS \"Context\", endpoint AS \"Endpoint\", CASE llm_active WHEN true THEN 'yes' WHEN false THEN 'no' END AS \"Active\" FROM reporting.llm_servers ORDER BY host, record_name"
+                }
+              ]
             }
           ]
         },
         {
-          "type": "table",
-          "title": "Recent events",
-          "id": 10,
-          "description": "Newest host events.",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "server-inventory"
-          },
+          "type": "row",
+          "title": "Groups",
+          "id": 20,
+          "collapsed": true,
+          "description": "Host groups.",
           "gridPos": {
-            "h": 10,
-            "w": 12,
-            "x": 12,
-            "y": 43
-          },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "text",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false,
-              "reducer": [
-                "sum"
-              ],
-              "fields": ""
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "grafana-postgresql-datasource",
-                "uid": "server-inventory"
-              },
-              "refId": "A",
-              "format": "table",
-              "rawQuery": true,
-              "editorMode": "code",
-              "rawSql": "SELECT at, host, kind, action, task, source FROM reporting.events_recent ORDER BY id DESC LIMIT 50"
-            }
-          ]
-        },
-        {
-          "type": "table",
-          "title": "Hardware",
-          "id": 11,
-          "description": "RAM per host (MiB below 1 GiB, else GiB with one decimal; measured MemTotal), physical disks grouped by size (decimal units, e.g. '2x 4 TB + 500 GB'; '?' = size unknown), partitions (mount and size, decimal units) and where each value comes from (survey = measured on the host, notes = owner notes). '-' = nothing known.",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "server-inventory"
-          },
-          "gridPos": {
-            "h": 9,
+            "h": 1,
             "w": 24,
             "x": 0,
-            "y": 53
+            "y": 21
           },
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "text",
-                    "value": null
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false,
-              "reducer": [
-                "sum"
-              ],
-              "fields": ""
-            }
-          },
-          "targets": [
+          "panels": [
             {
+              "type": "table",
+              "title": "Host groups",
+              "id": 14,
+              "description": "Groups with their usage rule and number of hosts.",
               "datasource": {
                 "type": "grafana-postgresql-datasource",
                 "uid": "server-inventory"
               },
-              "refId": "A",
-              "format": "table",
-              "rawQuery": true,
-              "editorMode": "code",
-              "rawSql": "SELECT h.host, h.group_name, h.entity_type, coalesce(h.ram, '-') AS ram, coalesce(h.disks, '-') AS disks, coalesce((SELECT string_agg(coalesce(s.mount, '?') || ' ' || CASE WHEN s.size_bytes IS NULL THEN '?' WHEN s.size_bytes < 1000000000 THEN ((s.size_bytes + 500000) / 1000000)::text || ' MB' WHEN (s.size_bytes + 500000000) / 1000000000 < 1000 THEN ((s.size_bytes + 500000000) / 1000000000)::text || ' GB' WHEN (s.size_bytes + 50000000000) / 100000000000 % 10 = 0 THEN ((s.size_bytes + 50000000000) / 100000000000 / 10)::text || ' TB' ELSE ((s.size_bytes + 50000000000) / 100000000000 / 10)::text || '.' || ((s.size_bytes + 50000000000) / 100000000000 % 10)::text || ' TB' END, ', ' ORDER BY s.ord, s.mount) FROM reporting.storage s WHERE s.host = h.host), '-') AS partitions, coalesce(nullif(concat_ws('; ', 'RAM ' || h.ram_source, 'disks ' || h.disk_source, 'partitions ' || h.storage_source), ''), '-') AS source FROM reporting.hardware h ORDER BY h.group_name, h.host"
+              "gridPos": {
+                "h": 7,
+                "w": 24,
+                "x": 0,
+                "y": 22
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "noValue": "-",
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Hosts"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 80
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "showHeader": true,
+                "cellHeight": "sm",
+                "footer": {
+                  "show": false,
+                  "reducer": [
+                    "sum"
+                  ],
+                  "fields": ""
+                }
+              },
+              "targets": [
+                {
+                  "datasource": {
+                    "type": "grafana-postgresql-datasource",
+                    "uid": "server-inventory"
+                  },
+                  "refId": "A",
+                  "format": "table",
+                  "rawQuery": true,
+                  "editorMode": "code",
+                  "rawSql": "SELECT name AS \"Group\", usage_rule AS \"Usage rule\", host_count AS \"Hosts\" FROM reporting.groups ORDER BY sort_order, name"
+                }
+              ]
             }
           ]
         }
       ],
-      "refresh": "5m",
+      "refresh": "1m",
       "schemaVersion": 39,
       "tags": [
         "inventory",
