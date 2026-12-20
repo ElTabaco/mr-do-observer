@@ -104,9 +104,9 @@ tiles = [
          """SELECT round((date_part('epoch', now() - max(coalesce(finished_at, started_at))) / 3600)::numeric, 1)
                    AS hours
             FROM reporting.backup_runs WHERE status = 'ok'""",
-         "Hours since the newest successful nightly pg_dump (green < 26 h, orange < 50 h, red otherwise; "
-         "'never' in red when no run has succeeded yet).",
-         steps(("green", None), ("orange", 26), ("red", 50)), unit="h", decimals=1, mappings=[NEVER_RED],
+         "Hours since the newest successful weekly pg_dump (Sunday 03:30 UTC; green < 170 h, orange < 338 h, "
+         "red otherwise; 'never' in red when no run has succeeded yet).",
+         steps(("green", None), ("orange", 170), ("red", 338)), unit="h", decimals=1, mappings=[NEVER_RED],
          no_value="never"),
     stat("Last backup status", 20, 4,
          """SELECT coalesce((SELECT status FROM reporting.backup_runs ORDER BY started_at DESC LIMIT 1), 'none')
@@ -191,11 +191,11 @@ detail = [
                   FROM reporting.lock_audit_recent ORDER BY seq DESC LIMIT 50""",
                "Newest unlock / relock / import rows of the lock journal.")),
     ]),
-    ("Backups", "Nightly pg_dump runs.", [
+    ("Backups", "Weekly pg_dump runs.", [
         (table("Backup runs (newest 10)", 0, 0, 24, 8,
                """SELECT started_at AS "Started", status AS "Status", size_bytes AS "Size", message AS "Message"
                   FROM reporting.backup_runs ORDER BY started_at DESC LIMIT 10""",
-               "Newest runs of the nightly pg_dump CronJob.",
+               "Newest runs of the weekly pg_dump CronJob.",
                [coloured("Status", [BACKUP_STATUS]), field("Size", unit="bytes", decimals=1),
                 field("Started", unit="dateTimeAsLocal")])),
     ]),
