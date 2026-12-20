@@ -290,7 +290,7 @@ data:
           "type": "stat",
           "title": "Last backup age",
           "id": 5,
-          "description": "Hours since the newest successful nightly pg_dump (green < 26 h, orange < 50 h, red otherwise; 'never' in red when no run has succeeded yet).",
+          "description": "Hours since the newest successful weekly pg_dump (Sunday 03:30 UTC; green < 170 h, orange < 338 h, red otherwise; 'never' in red when no run has succeeded yet).",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "server-inventory"
@@ -317,11 +317,11 @@ data:
                   },
                   {
                     "color": "orange",
-                    "value": 26
+                    "value": 170
                   },
                   {
                     "color": "red",
-                    "value": 50
+                    "value": 338
                   }
                 ]
               },
@@ -1099,7 +1099,7 @@ data:
           "title": "Backups",
           "id": 18,
           "collapsed": true,
-          "description": "Nightly pg_dump runs.",
+          "description": "Weekly pg_dump runs.",
           "gridPos": {
             "h": 1,
             "w": 24,
@@ -1111,7 +1111,7 @@ data:
               "type": "table",
               "title": "Backup runs (newest 10)",
               "id": 12,
-              "description": "Newest runs of the nightly pg_dump CronJob.",
+              "description": "Newest runs of the weekly pg_dump CronJob.",
               "datasource": {
                 "type": "grafana-postgresql-datasource",
                 "uid": "server-inventory"
