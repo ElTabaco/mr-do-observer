@@ -10,7 +10,7 @@ static targets.
 | Component | Where | Port | Source / version | Metrics |
 |---|---|---|---|---|
 | llama-server `--metrics` | LLM host (already running) | 8080 | llama.cpp | `llamacpp:*` (tokens, t/s, requests, MTP drafts) |
-| Strata `/metrics/prometheus` | LLM host (`strata-server.service`, mr-r9700) | 8080 | Strata 0.2.11 | the same `llamacpp:*` names (tokens, t/s, requests; no `spec_decode_*`, no `n_tokens_max`) + `strata:*` (`drafts_offered_total`, `drafts_accepted_total`, `requests_total`, `model_loaded`, tool-call repair counters). Strata's `/metrics` is JSON, so Prometheus sets `__metrics_path__: '/metrics/prometheus'` on that target. Without an API key on the server no key is needed for scraping |
+| Strata `/metrics/prometheus` | LLM host (`strata-server.service`, AMD host) | 8080 | Strata 0.2.11 | the same `llamacpp:*` names (tokens, t/s, requests; no `spec_decode_*`, no `n_tokens_max`) + `strata:*` (`drafts_offered_total`, `drafts_accepted_total`, `requests_total`, `model_loaded`, tool-call repair counters). Strata's `/metrics` is JSON, so Prometheus sets `__metrics_path__: '/metrics/prometheus'` on that target. Without an API key on the server no key is needed for scraping |
 | prometheus-node-exporter | LLM host, systemd `prometheus-node-exporter.service`, user `prometheus` | 9100 | Ubuntu apt, 1.10.2-1 | `node_*` (CPU, RAM, swap, disk, network, temperatures) |
 | llm-model-info | LLM host, `llm-model-info.timer` (every 10 s) → `llm-model-info.service` (oneshot, user `prometheus`) | – (textfile collector of node-exporter) | this folder | `llm_*` (model alias/file/quant/build, context, parameters, size, context-window usage per slot; AMD GPUs: `llm_gpu_*`) |
 | nvidia-gpu-exporter (NVIDIA hosts only; skipped when `nvidia-smi` is missing) | LLM host, systemd `nvidia_gpu_exporter.service`, user `nvidia_gpu_exporter` | 9835 | [utkuozdemir/nvidia_gpu_exporter](https://github.com/utkuozdemir/nvidia_gpu_exporter) 1.17.0 (`.deb`, sha256-pinned) | `nvidia_smi_*` (utilisation, VRAM, temperature, power, clocks) |
@@ -20,10 +20,13 @@ static targets.
 
 ## Servers
 
+The rows show the two kinds of host with example values (synthetic names, addresses from the documentation
+range 192.0.2.0/24).
+
 | server label | Host | Targets | GPU exporter |
 |---|---|---|---|
-| `mr-v100-server` | 192.168.0.243 (`mrlegion`) | `:9100`, `:9835`, `:8080` | NVIDIA (Tesla V100-PCIE-32GB) via nvidia-gpu-exporter |
-| `mr-r9700-server` | 192.168.0.242 (`mr-r9700`) | `:9100`, `:8080` (Strata, scraped at `/metrics/prometheus`) | AMD (Radeon AI PRO R9700, gfx1201) via llm-model-info `llm_gpu_*` |
+| `mr-alpha-server` | 192.0.2.11 (`mr-alpha`) | `:9100`, `:9835`, `:8080` | NVIDIA via nvidia-gpu-exporter |
+| `mr-beta-server` | 192.0.2.12 (`mr-beta`) | `:9100`, `:8080` (Strata, scraped at `/metrics/prometheus`) | AMD via llm-model-info `llm_gpu_*` |
 
 ## Files in this folder
 
@@ -43,7 +46,7 @@ static targets.
 | `NGX_SHA256` | `install-exporters.sh` | `1bc0f7f811579a7505ed284e9cdcea1a454f3101da2c60877a7aaafb15fecde4` | sha256 of the amd64 `.deb` (change together with `NGX_VERSION`) |
 | `LLM_URL` | `llm-model-info` (set in the `.service`) | `http://127.0.0.1:8080` | llama-server or Strata base URL (both serve `/props`, `/v1/models`, `/slots`) |
 | `TEXTFILE_DIR` | `llm-model-info`, installer | `/var/lib/prometheus/node-exporter` | node-exporter textfile collector directory (Ubuntu package default), owner `prometheus:prometheus`, 0755 |
-| `LLM_MODELS_DIR` | installer (env) | the `.../models` or `.../huggingface/hub` root of the running engine's `/props` `model_path` (mr-r9700: `/home/mr/models`, mr-v100: `/home/mrlegion/.cache/huggingface/hub`) | directory made readable for `llm-model-info` via the drop-in |
+| `LLM_MODELS_DIR` | installer (env) | the `.../models` or `.../huggingface/hub` root of the running engine's `/props` `model_path` (e.g. `/home/<user>/models` or `/home/<user>/.cache/huggingface/hub`) | directory made readable for `llm-model-info` via the drop-in |
 | `.llm_gguf_cache.json` | `TEXTFILE_DIR` (hidden, not scraped) | written by `llm-model-info` | GGUF header result, keyed by shard paths + mtime + size; re-parsed only when the model changes (~0.2-0.4 s) |
 
 Output file: `/var/lib/prometheus/node-exporter/llm_model.prom` (0644).
@@ -75,7 +78,7 @@ Strata 0.2.11 has no `meta`, so `llm-model-info` reads them from the GGUF header
 files are not readable the series are omitted ("No data"), never 0.
 
 AMD GPU metrics (`llm_gpu_*`, label `gpu` = index of AMD discrete GPUs; AMD cards with < 4 GiB VRAM and non-AMD cards are
-skipped, e.g. the Intel iGPU on mr-r9700). NVIDIA GPUs are not exported here — they use nvidia-gpu-exporter.
+skipped, e.g. an Intel iGPU next to the AMD card). NVIDIA GPUs are not exported here — they use nvidia-gpu-exporter.
 
 | Metric | Source (`/sys/class/drm/cardN/device/...`) |
 |---|---|
