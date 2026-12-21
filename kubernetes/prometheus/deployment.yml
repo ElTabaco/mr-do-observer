@@ -54,6 +54,10 @@ spec:
               mountPath: /etc/prometheus/
             - name: data-volume
               mountPath: /prometheus/
+            # LLM server targets (file_sd), ConfigMap created outside Git; optional: without it the llm-* jobs are empty.
+            - name: llm-targets
+              mountPath: /etc/prometheus-llm-targets/
+              readOnly: true
       volumes:
         - name: config-volume
           configMap:
@@ -61,3 +65,7 @@ spec:
         - name: data-volume
           persistentVolumeClaim:
             claimName: prometheus-pvc-data
+        - name: llm-targets
+          configMap:
+            name: prometheus-llm-targets
+            optional: true
