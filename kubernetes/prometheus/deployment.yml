@@ -7,6 +7,9 @@ metadata:
     app: prometheus
 spec:
   replicas: 1
+  # One Prometheus per data volume: on a roll-out the old pod stops before the new one starts.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: prometheus
