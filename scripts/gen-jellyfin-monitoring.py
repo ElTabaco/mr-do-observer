@@ -44,7 +44,7 @@ RULES = [
     ("jf-nas", "JellyfinMediaStorageUnreadable",
      f'1 - min(jellyfin_scrape_collector_success{{{NS}, collector="storage"}})', "gt", 0, "10m", "OK", "critical",
      "Jellyfin cannot read its storage paths (NAS / NFS?)",
-     "The exporter's storage collector fails for 10 min. Check the NAS (riemerkNASS, 192.168.0.233) "
+     "The exporter's storage collector fails for 10 min. Check the NAS that serves the media share "
      "and the NFS mount: kubectl -n mr-do-jellyfin exec deploy/mr-do-jellyfin -- ls /media"),
     ("jf-nas-space", "JellyfinMediaStorageLow",
      f'min(jellyfin_storage_free_bytes{{{NS}, location="library"}} / (jellyfin_storage_free_bytes{{{NS}, location="library"}}'
