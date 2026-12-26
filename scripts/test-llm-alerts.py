@@ -50,6 +50,15 @@ SERIES = {
     "tokens": 'llamacpp:tokens_predicted_total{job="llm-llamacpp"',
     "seconds": 'llamacpp:tokens_predicted_seconds_total{job="llm-llamacpp"',
     "requests": 'llamacpp:requests_processing{job="llm-llamacpp"',
+    "read": 'llamacpp:prompt_tokens_total{job="llm-llamacpp"',
+    "answers": 'up{job="llm-llamacpp"',
+    # "unit" = the LLM service is active. A stopped one has the value 1 in the series of another state.
+    "unit": 'node_systemd_unit_state{job="llm-node",name="llama-server.service",state="active"',
+    "unit stopped": 'node_systemd_unit_state{job="llm-node",name="llama-server.service",state="inactive"',
+    "strata unit": 'node_systemd_unit_state{job="llm-node",name="strata-server.service",state="active"',
+    "test unit": 'node_systemd_unit_state{job="llm-node",name="llama-server-test.service",state="active"',
+    **{f"{k} {slot}": f'llm_slot_{metric}{{job="llm-node",slot="{slot}"' for slot in (0, 1)
+       for k, metric in (("busy", "processing"), ("context", "context_tokens"), ("decoded", "decoded_tokens"))},
     "boot": 'node_boot_time_seconds{job="llm-node"',
     # The on-server check. "errors kernel gpu" = the counter llm_check_errors_total of that check and kind.
     **{f"run {c}": f'llm_check_last_run_timestamp_seconds{{check="{c}",job="llm-node"'
@@ -60,17 +69,26 @@ SERIES = {
     **{f"errors {c} {k}": f'llm_check_errors_total{{check="{c}",job="llm-node",kind="{k}",source="journal"'
        for c in ("serverlog", "kernel") for k in ("error", "hang", "low-vram", "restart", "non-finite", "gpu")},
 }
-# A healthy, busy server: 80 tokens/s, one request at a time. tokens / seconds: increase per 15 s.
+COUNTERS = ("tokens", "seconds", "read", "context 0", "context 1", "decoded 0", "decoded 1")
+# A healthy, busy server: 80 tokens/s, one request at a time, in slot 0 of 2. COUNTERS: increase per 15 s.
 HEALTHY = {"up": 1, "engine": 1, "model": 1, "router": None, "sleeping": 0, "written": "clock", "nvidia": 30 * GB,
            "amd": None, "tokens": 1200, "seconds": 15, "requests": 1, "boot": 0, "judged": "clock",
+           "read": 100, "answers": 1, "unit": 1, "unit stopped": 0, "strata unit": None, "test unit": None,
+           "busy 0": 1, "context 0": 1200, "decoded 0": 1200, "busy 1": 0, "context 1": 0, "decoded 1": 0,
            **{k: "clock" if k[:4] == "run " else int(k[:9] == "readable ") for k in SERIES
               if k.split()[0] in ("run", "readable", "failures", "errors")}}
-IDLE = {"tokens": 0, "seconds": 0, "requests": 0}
+NOTHING_MOVES = dict.fromkeys(COUNTERS, 0)                  # slot 0 stays busy
+IDLE = {**NOTHING_MOVES, "requests": 0, "busy 0": 0}
 AMD = {"nvidia": None, "amd": 30 * GB}
 NO_GPU = {"nvidia": None}
 CPU_SPEED = {"tokens": 135}                                 # 9 tokens/s
-ENGINE_STOPPED = {"engine": 0, "model": None, "sleeping": None, "nvidia": 0.3 * GB,
-                  "tokens": None, "seconds": None, "requests": None}
+NO_METRICS = {"answers": 0, **dict.fromkeys(("tokens", "seconds", "requests", "read"))}
+NO_SLOTS = dict.fromkeys(k for k in SERIES if k.split()[0] in ("busy", "context", "decoded"))
+NO_ANSWER = {**NO_METRICS, **NO_SLOTS, "engine": 0, "model": None, "sleeping": None}
+LOADING = {**NO_ANSWER, "nvidia": 0.3 * GB}
+ENGINE_STOPPED = {**LOADING, "unit": 0, "unit stopped": 1}
+# A llama-server router without a model of its own: /props answers, /metrics and /slots refuse (they want a model name).
+ROUTER = {**NO_METRICS, **NO_SLOTS, "model": None, "router": 1, "nvidia": 0.3 * GB}
 
 
 def server(name, *phases):
@@ -82,7 +100,7 @@ def server(name, *phases):
         for minutes, state in phases:
             n = round(minutes * 4)
             if state == OFF:
-                value = 0 if key == "up" else None
+                value = 0 if key in ("up", "answers") else None
             else:
                 value = None if state == GAP else {**HEALTHY, **state}[key]
             if value is None and state == GAP:
@@ -96,7 +114,7 @@ def server(name, *phases):
                     start, step, stamp = now * 60, 15, (now + minutes) * 60 - 15
                 elif value == "frozen":
                     start = stamp
-                elif key in ("tokens", "seconds"):
+                elif key in COUNTERS:
                     start, step, total = total, value, total + value * n
                 parts.append(f"{start:.0f}+{step}x{n - 1}")
                 present = True
@@ -168,8 +186,8 @@ class Healthy(Scenario):
     def test_switched_on_again_with_the_old_file_still_there(self):
         # 10 h off; node-exporter serves the old file until the collector's first run, the model loads for 10 min.
         series = server(ALPHA, (30, {}), (600, OFF),
-                        (1, {**ENGINE_STOPPED, "engine": 1, "model": 1, "written": "frozen"}),
-                        (10, ENGINE_STOPPED), (30, {}))
+                        (1, {**LOADING, "engine": 1, "model": 1, "written": "frozen"}),
+                        (10, LOADING), (30, {}))
         self.firing(series, m631=[], m632=[], m636=[], m641=[], m660=[])
 
     def test_scrape_gap_under_5_minutes(self):
@@ -201,7 +219,7 @@ class RunningWithoutGpu(Scenario):
     def test_server_without_a_model(self):
         # engine stopped or loading | llama-server router with no model of its own | model unloaded after idling
         for name, state in (("stopped", ENGINE_STOPPED),
-                            ("router", {**IDLE, "model": None, "router": 1, "nvidia": 0.3 * GB}),
+                            ("router", ROUTER),
                             ("sleeping", {**IDLE, "sleeping": 1, "nvidia": 0.3 * GB})):
             with self.subTest(name):
                 self.firing(server(ALPHA, (30, state)), m10=[], m29=[])
@@ -260,7 +278,7 @@ class MetricsStale(Scenario):
 
     def test_only_node_exporter_down(self):
         # up is 0, the engine still answers on its own port: nothing to judge.
-        state = {**dict.fromkeys(("engine", "model", "sleeping", "written")), "up": 0}
+        state = {**dict.fromkeys(k for k, metric in SERIES.items() if 'job="llm-node"' in metric), "up": 0}
         self.firing(server(ALPHA, (30, {}), (30, state)), m40=[], m59=[])
 
 
@@ -399,7 +417,7 @@ class WrongAnswers(Scenario):
 
     def test_engine_that_hangs_on_the_question(self):
         # The first time limit counts 1, the next run finds the engine still busy with it and counts 2.
-        hangs = {**IDLE, "requests": 1, "judged": "frozen"}
+        hangs = {**NOTHING_MOVES, "judged": "frozen"}
         self.firing(server(ALPHA, (30, IDLE), (5, {**hangs, "failures": 1}), (90, {**hangs, "failures": 2})),
                     m34=[], m36=self.wrong, m124=self.wrong)
 
