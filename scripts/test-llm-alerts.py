@@ -272,8 +272,16 @@ class LogErrors(Scenario):
     def test_every_kind_names_server_check_and_kind(self):
         for check, kind in (("serverlog", "error"), ("serverlog", "hang"), ("serverlog", "restart"), ("kernel", "gpu")):
             with self.subTest(kind):
-                self.firing(server(ALPHA, (30, {}), (60, {f"errors {check} {kind}": 1})),
-                            m29=[], m31=[log_error(ALPHA, check, kind)], m44=[log_error(ALPHA, check, kind)], m46=[])
+                error = [log_error(ALPHA, check, kind)]
+                self.firing(server(ALPHA, (30, {}), (90, {f"errors {check} {kind}": 1})),
+                            m29=[], m31=error, m44=error, m46=error, m103=error, m107=[])
+
+    def test_an_error_that_comes_back_is_one_alert(self):
+        for every in (20, 40, 70):
+            with self.subTest(every):
+                series = server(ALPHA, (30, {}), *((every, {"errors serverlog hang": n}) for n in range(1, 7)))
+                self.firing(series, m29=[], **{f"m{m}": [log_error(ALPHA, "serverlog", "hang")]
+                                               for m in range(31, 30 + 6 * every, 3)})
 
     def test_two_servers_and_two_kinds_are_four_alerts_or_less(self):
         series = {**server(ALPHA, (30, {}), (30, {"errors kernel gpu": 2, "errors serverlog hang": 1})),
@@ -298,9 +306,9 @@ class LogErrors(Scenario):
         # The last sample before the gap is 3, the first one after it 4.
         for gap in (OFF, GAP):
             with self.subTest(gap):
-                self.firing(server(ALPHA, (60, {"errors kernel gpu": 3}), (120, gap), (60, {"errors kernel gpu": 4})),
+                self.firing(server(ALPHA, (60, {"errors kernel gpu": 3}), (120, gap), (90, {"errors kernel gpu": 4})),
                             m59=[], m181=[log_error(ALPHA, "kernel", "gpu")], m194=[log_error(ALPHA, "kernel", "gpu")],
-                            m197=[])
+                            m257=[])
 
     def test_counter_reset(self):
         # The state was lost: 5 -> 0 is no error, the first new one after it is.
@@ -331,8 +339,13 @@ class LogErrors(Scenario):
 
 class LowVram(Scenario):
     def test_low_vram_is_its_own_alert(self):
-        self.firing(server(ALPHA, (30, {}), (60, {"errors serverlog low-vram": 1})),
-                    m29=[], m31=[alert("LlmLowVram", ALPHA)], m46=[])
+        low = [alert("LlmLowVram", ALPHA)]
+        self.firing(server(ALPHA, (30, {}), (90, {"errors serverlog low-vram": 1})),
+                    m29=[], m31=low, m46=low, m103=low, m107=[])
+
+    def test_one_that_comes_back_is_one_alert(self):
+        series = server(ALPHA, (30, {}), *((40, {"errors serverlog low-vram": n}) for n in range(1, 7)))
+        self.firing(series, m29=[], **{f"m{m}": [alert("LlmLowVram", ALPHA)] for m in range(31, 270, 3)})
 
     def test_old_values_after_a_power_off(self):
         old = {"errors serverlog low-vram": 3}
@@ -368,6 +381,27 @@ class WrongAnswers(Scenario):
     def test_question_skipped_while_the_server_is_busy(self):
         # Nothing new was judged: the last result still counts.
         self.firing(server(ALPHA, (10, {"failures": 2}), (180, {"failures": 2, "judged": "frozen"})), m189=self.wrong)
+
+    def test_one_question_a_day(self):
+        # The check runs every 5 min, but asks rarely. Good answers a day old raise nothing; after a bad one it asks
+        # again in the next run. The same when no question was judged yet.
+        day = {"judged": "frozen"}
+        self.firing(server(ALPHA, (10, {}), (1450, day), (5, {"failures": 1}), (600, {**day, "failures": 2}), (30, {})),
+                    m1459=[], m1464=[], m1466=self.wrong, m2064=self.wrong, m2066=[])
+        self.firing(server(ALPHA, (1600, {"judged": None})), m100=[], m1599=[])
+
+    def test_repaired_by_a_restart_of_the_engine(self):
+        # The check asks again when the server was quiet for 10 min. Until then the alert stays on: the text says so.
+        after = {**IDLE, "failures": 2, "judged": "frozen"}
+        self.firing(server(ALPHA, (60, {"failures": 2}), (2, {**ENGINE_STOPPED, **after}), (13, after), (30, IDLE)),
+                    m59=self.wrong, m61=self.wrong, m74=self.wrong, m76=[], m104=[])
+        self.assertIn("10 quiet minutes", RULES["LlmWrongAnswers"]["annotations"]["description"])
+
+    def test_engine_that_hangs_on_the_question(self):
+        # The first time limit counts 1, the next run finds the engine still busy with it and counts 2.
+        hangs = {**IDLE, "requests": 1, "judged": "frozen"}
+        self.firing(server(ALPHA, (30, IDLE), (5, {**hangs, "failures": 1}), (90, {**hangs, "failures": 2})),
+                    m34=[], m36=self.wrong, m124=self.wrong)
 
     def test_old_value_after_a_power_off(self):
         # On again: first the old file, then runs without a judged question (the model loads), then a right answer.
@@ -405,6 +439,12 @@ class CheckNotRunning(Scenario):
         for part in ("serverlog", "kernel"):
             with self.subTest(part):
                 self.firing(server(ALPHA, (30, {}), (60, {f"readable {part}": 0})), m59=[], m61=self.missing)
+
+    def test_a_part_of_a_log_was_lost(self):
+        # The check says so for an hour, although it runs and reads again: the text has to name this.
+        self.firing(server(ALPHA, (30, {}), (60, {"readable serverlog": 0}), (30, {})),
+                    m59=[], m61=self.missing, m89=self.missing, m92=[])
+        self.assertIn("lost in the last hour", RULES["LlmCheckNotRunning"]["annotations"]["description"])
 
     def test_one_log_check_is_missing(self):
         self.firing(server(ALPHA, (60, {"run kernel": None, "readable kernel": None})), m31=self.missing)

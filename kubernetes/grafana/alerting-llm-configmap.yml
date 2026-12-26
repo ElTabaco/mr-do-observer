@@ -260,6 +260,7 @@ data:
                 }
               ],
               "for": "0s",
+              "keepFiringFor": "1h",
               "noDataState": "OK",
               "execErrState": "KeepLast",
               "labels": {
@@ -268,7 +269,7 @@ data:
               },
               "annotations": {
                 "summary": "{{ .Labels.server }}: new log entries of kind \"{{ .Labels.kind }}\" (check \"{{ .Labels.check }}\")",
-                "description": "kernel = kernel log, serverlog = log of the LLM service. On the server read the last 30 minutes: journalctl -k --since -30min, and the log of the LLM service."
+                "description": "kernel = kernel log, serverlog = log of the LLM service. On the server read the last 2 hours: journalctl -k --since -2h, and the log of the LLM service."
               },
               "isPaused": false,
               "notification_settings": {
@@ -325,6 +326,7 @@ data:
                 }
               ],
               "for": "0s",
+              "keepFiringFor": "1h",
               "noDataState": "OK",
               "execErrState": "KeepLast",
               "labels": {
@@ -463,7 +465,7 @@ data:
               },
               "annotations": {
                 "summary": "{{ .Labels.server }}: the test question failed 2 times or more in a row",
-                "description": "Do not trust this model now. Ask it something yourself and restart the LLM service. If it stays wrong, go back to the last setup that worked."
+                "description": "Do not trust this model now. Ask it something yourself and restart the LLM service. If it stays wrong, go back to the last setup that worked. This ends with the next right answer to the test question, at the earliest about 10 quiet minutes after the restart."
               },
               "isPaused": false,
               "notification_settings": {
@@ -528,7 +530,7 @@ data:
               },
               "annotations": {
                 "summary": "{{ .Labels.server }}: the LLM runs, but the check on the server does not, or it cannot read the logs",
-                "description": "Log errors and wrong answers are not noticed now. On the server look for the timer of the check: systemctl list-timers"
+                "description": "Log errors and wrong answers may go unnoticed now. On the server look for the timer of the check: systemctl list-timers. If it runs, a part of a log was lost in the last hour: then this ends by itself."
               },
               "isPaused": false,
               "notification_settings": {

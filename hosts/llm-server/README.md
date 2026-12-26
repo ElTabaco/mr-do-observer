@@ -110,6 +110,11 @@ NVIDIA and AMD hosts share one dashboard.
 
 The exporters bind to all interfaces (no auth) — LAN only, no firewall is configured on the hosts.
 
+Every LLM server also needs the on-server check ([its metrics](#metrics-of-the-on-server-check)): without it
+`LlmCheckNotRunning` fires after 30 min and again every 12 h, also after the check was uninstalled. The check and its
+installer are not public; a new server has to be added to them first. If a server is to have no check, pause
+the rule ([Switch an alert off](#switch-an-alert-off-or-roll-back)); that switches it off for all servers.
+
 ### Prometheus targets
 
 The Prometheus jobs `llm-node`, `llm-gpu-nvidia` and `llm-llamacpp` read their targets with `file_sd_configs` from
@@ -219,11 +224,11 @@ Folder `LLM Alerts`, group `llm-alerts`. The rules are in the table of `scripts/
 | `LlmRunningWithoutGpu` (`llm-no-gpu`) | a model runs, but all GPUs together have 4 GB or less in use, or no GPU value arrives | with a model loaded 25 GB or more were in use, an idle GPU under 1 GB | 5 min | `llm_model_info`, `llm_model_sleeping`, `llm_model_info_last_run_timestamp_seconds`, `llm_server_up`, `nvidia_smi_memory_used_bytes`, `llm_gpu_memory_used_bytes` | critical, 4 h |
 | `LlmFarTooSlow` (`llm-far-too-slow`) | under 15 tokens/s over the last 10 min, with more than 20 s of writing, and never more than one request at a time in the last 20 min | on the CPU 9 tokens/s, normal 65 or more; 20 gave one false alarm (19.3 with an old model under load) | 5 min, then on for 1 h after the last slow value | `llamacpp:tokens_predicted_total`, `llamacpp:tokens_predicted_seconds_total`, `llamacpp:requests_processing` | warning, 12 h |
 | `LlmMetricsStale` (`llm-metrics-stale`) | node-exporter answers, but the values of `llm-model-info` are over 300 s old or were never written | the timer runs every 10 s; normal age under 30 s | 5 min | `llm_model_info_last_run_timestamp_seconds`, `up{job="llm-node"}` | warning, 12 h |
-| `LlmLogErrors` (`llm-log-errors`) | the on-server check counted a new log entry of kind `error`, `hang`, `restart` or `gpu` in the last 15 min; the message names server, check and kind | every one is a fault | none | `llm_check_errors_total` | critical, 4 h |
-| `LlmLowVram` (`llm-low-vram`) | the same for kind `low-vram` | every one is a warning | none | `llm_check_errors_total` | warning, 12 h |
+| `LlmLogErrors` (`llm-log-errors`) | the on-server check counted a new log entry of kind `error`, `hang`, `restart` or `gpu` in the last 15 min; the message names server, check and kind | every one is a fault | none, then on for 1 h 15 min after the last new entry | `llm_check_errors_total` | critical, 4 h |
+| `LlmLowVram` (`llm-low-vram`) | the same for kind `low-vram` | every one is a warning | none, then on for 1 h 15 min after the last new entry | `llm_check_errors_total` | warning, 12 h |
 | `LlmNonFiniteLogits` (`llm-non-finite`) | 3 or more new entries of kind `non-finite` in 24 h | a single one can be harmless | none | `llm_check_errors_total` | warning, 12 h |
-| `LlmWrongAnswers` (`llm-wrong-answers`) | the test question failed 2 or more times in a row, judged after the last boot, and the check still runs | one failure can be chance | none | `llm_check_failures_in_a_row`, `llm_check_last_result_timestamp_seconds`, `llm_check_last_run_timestamp_seconds`, `node_boot_time_seconds` | critical, 4 h |
-| `LlmCheckNotRunning` (`llm-check-not-running`) | the engine is up, but a part of the check did not run for 30 min, a log is not readable, or the check was never installed | the check runs every 5 min | 30 min | `llm_server_up`, `llm_check_last_run_timestamp_seconds`, `llm_check_read_ok` | warning, 12 h |
+| `LlmWrongAnswers` (`llm-wrong-answers`) | the test question failed 2 or more times in a row, judged after the last boot, and the check still runs | one failure can be chance; the check asks again in its next run | none | `llm_check_failures_in_a_row`, `llm_check_last_result_timestamp_seconds`, `llm_check_last_run_timestamp_seconds`, `node_boot_time_seconds` | critical, 4 h |
+| `LlmCheckNotRunning` (`llm-check-not-running`) | the engine is up, but a part of the check did not run for 30 min, a log is not readable, a part of a log was lost in the last hour, or the check was never installed | the check runs every 5 min | 30 min | `llm_server_up`, `llm_check_last_run_timestamp_seconds`, `llm_check_read_ok` | warning, 12 h |
 
 Checked against 30 days of data of two servers (2026-12-26): the first two rules fire once each, for a real loss of the
 GPU on 2026-12-15, the third never. The five rules of the on-server check have no history yet; their limits are choices.
@@ -231,7 +236,15 @@ GPU on 2026-12-15, the third never. The five rules of the on-server check have n
 New log entries are counted exactly: the value now minus the lowest value in the window, or minus the last value before
 the window (up to 7 days back) if that was lower. So a rise that a gap in the data hid is found when the server is back.
 Old values after a power-off, a counter that starts again at 0, and a file that comes back with old values are no new
-entries. RESOLVED of `LlmLogErrors` and `LlmLowVram` means "no new entry for 15 min", not "repaired".
+entries. RESOLVED of `LlmLogErrors` and `LlmLowVram` means "no new entry for 1 h 15 min", not "repaired". So a fault that
+comes back every 20 to 70 min is one alert: its next entries send no message of their own, only the repeat after 4 h or 12 h.
+
+The check runs every 5 min, but asks its question rarely: at most once an hour, a Strata server with one slot at most once
+a day, and only when nobody has used the server for 10 min. So a model that begins to answer wrongly can stay unnoticed for
+a day or longer. After the first bad answer it asks again in the next run, so on a quiet server the alert follows within
+minutes. After two bad ones it goes back to the normal pause, but asks again soon after a restart of the LLM service. So
+`LlmWrongAnswers` ends with the next right answer, at the earliest about 10 quiet minutes after that restart. A reboot of
+the server ends it, too.
 
 `LlmRunningWithoutGpu` does not judge an engine that is stopped or loading, one that unloaded its model after idling, a
 llama-server router without a model of its own, and values that are over 300 s old (then `LlmMetricsStale` fires).
@@ -252,8 +265,10 @@ Not covered:
   of the speed (0.7 to 14 tokens/s for 50 min on 2026-12-05, no alarm);
 - a model whose normal speed is under 15 tokens/s: `LlmFarTooSlow` would fire at every use, so set a lower limit in the
   script first;
-- an engine that hangs while its service still runs: it answers nothing any more, or a request never ends. No rule sees
-  that. Signs: `up{job="llm-llamacpp"}` is 0, or a slot stays busy and writes no new token (dashboard row Context window).
+- an engine that hangs while its service still runs: it answers nothing any more, or a request never ends. No rule looks
+  for that. It is seen only if the engine writes it into its log (`LlmLogErrors`, kind `hang`) or if it hangs on the
+  question of the on-server check, which then counts as the second bad answer (`LlmWrongAnswers`). Signs:
+  `up{job="llm-llamacpp"}` is 0, or a slot stays busy and writes no new token (dashboard row Context window).
 
 ### Metrics of the on-server check
 

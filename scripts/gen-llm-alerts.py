@@ -83,11 +83,11 @@ RULES = [
          description="The other LLM alerts are blind for this server. On the server run: "
                      "systemctl status llm-model-info.timer llm-model-info.service"),
     # From the check that runs on the server every 5 minutes (llm_check_* metrics).
-    dict(uid="llm-log-errors", title="LlmLogErrors", expr=LOG_ERRORS, wait="0s", severity="critical",
+    dict(uid="llm-log-errors", title="LlmLogErrors", expr=LOG_ERRORS, wait="0s", keep="1h", severity="critical",
          summary='new log entries of kind "{{ .Labels.kind }}" (check "{{ .Labels.check }}")',
-         description="kernel = kernel log, serverlog = log of the LLM service. On the server read the last 30 minutes: "
-                     "journalctl -k --since -30min, and the log of the LLM service."),
-    dict(uid="llm-low-vram", title="LlmLowVram", expr=LOW_VRAM, wait="0s", severity="warning",
+         description="kernel = kernel log, serverlog = log of the LLM service. On the server read the last 2 hours: "
+                     "journalctl -k --since -2h, and the log of the LLM service."),
+    dict(uid="llm-low-vram", title="LlmLowVram", expr=LOW_VRAM, wait="0s", keep="1h", severity="warning",
          summary="the LLM service reports too little free GPU memory",
          description="Another program may use the GPU: check nvidia-smi (AMD: amd-smi) and stop it, or give the model "
                      "a smaller context."),
@@ -98,11 +98,13 @@ RULES = [
     dict(uid="llm-wrong-answers", title="LlmWrongAnswers", expr=WRONG, wait="0s", severity="critical",
          summary="the test question failed 2 times or more in a row",
          description="Do not trust this model now. Ask it something yourself and restart the LLM service. If it stays "
-                     "wrong, go back to the last setup that worked."),
+                     "wrong, go back to the last setup that worked. This ends with the next right answer to the test "
+                     "question, at the earliest about 10 quiet minutes after the restart."),
     dict(uid="llm-check-not-running", title="LlmCheckNotRunning", expr=NOT_RUNNING, wait="30m", severity="warning",
          summary="the LLM runs, but the check on the server does not, or it cannot read the logs",
-         description="Log errors and wrong answers are not noticed now. On the server look for the timer of the "
-                     "check: systemctl list-timers"),
+         description="Log errors and wrong answers may go unnoticed now. On the server look for the timer of the "
+                     "check: systemctl list-timers. If it runs, a part of a log was lost in the last hour: then this "
+                     "ends by itself."),
 ]
 
 # uids of rules that were removed from RULES. File provisioning only adds and updates, so a rule dropped from the table
