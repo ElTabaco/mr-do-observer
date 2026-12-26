@@ -117,12 +117,12 @@ the rule ([Switch an alert off](#switch-an-alert-off-or-roll-back)); that switch
 
 What `LlmHangs` needs from a new server:
 
-- The LLM service is called `llama-server.service` or `strata-server.service`. Add another name to `NO_ANSWER` in
+- The LLM service is called `llama-server.service` or `strata-server.service`. Add another name to `SERVICE_RUNS` in
   `scripts/gen-llm-alerts.py`; without that an engine that answers nothing raises no alert, only a stuck request does.
 - node-exporter exports `node_systemd_unit_state` (its systemd collector is on):
   `curl -s http://<host>:9100/metrics | grep -E 'node_systemd_unit_state.*(llama|strata)-server'` must show lines.
-- `/metrics` or `/slots` answers without an API key. If both refuse (an API key, or `--no-slots` without `--metrics`),
-  `LlmHangs` fires for a healthy engine.
+- `/props` and `/v1/models` answer without an API key, and so does `/metrics` or `/slots`. If one of the first two refuses,
+  or both of the others (an API key, or `--no-slots` without `--metrics`), `LlmHangs` fires for a healthy engine.
 
 ### Prometheus targets
 
@@ -233,7 +233,7 @@ Folder `LLM Alerts`, group `llm-alerts`. The rules are in the table of `scripts/
 | `LlmRunningWithoutGpu` (`llm-no-gpu`) | a model runs, but all GPUs together have 4 GB or less in use, or no GPU value arrives | with a model loaded 25 GB or more were in use, an idle GPU under 1 GB | 5 min | `llm_model_info`, `llm_model_sleeping`, `llm_model_info_last_run_timestamp_seconds`, `llm_server_up`, `nvidia_smi_memory_used_bytes`, `llm_gpu_memory_used_bytes` | critical, 4 h |
 | `LlmFarTooSlow` (`llm-far-too-slow`) | under 15 tokens/s over the last 10 min, with more than 20 s of writing, and never more than one request at a time in the last 20 min | on the CPU 9 tokens/s, normal 65 or more; 20 gave one false alarm (19.3 with an old model under load) | 5 min, then on for 1 h after the last slow value | `llamacpp:tokens_predicted_total`, `llamacpp:tokens_predicted_seconds_total`, `llamacpp:requests_processing` | warning, 12 h |
 | `LlmMetricsStale` (`llm-metrics-stale`) | node-exporter answers, but the values of `llm-model-info` are over 300 s old or were never written | the timer runs every 10 s; normal age under 30 s | 5 min | `llm_model_info_last_run_timestamp_seconds`, `up{job="llm-node"}` | warning, 12 h |
-| `LlmHangs` (`llm-hangs`) | the service `llama-server` or `strata-server` is active, but neither `/metrics` nor `/slots` answers; or a slot is busy, and for 5 min no token value of the server moved | without a hang: no answer for 60 s at most (a start), no movement for under 4 min (a long request) | 15 min, so a stuck request is told after about 20 min | `node_systemd_unit_state`, `up{job="llm-llamacpp"}`, `llm_slot_processing`, `llm_slot_context_tokens`, `llm_slot_decoded_tokens`, `llamacpp:prompt_tokens_total`, `llamacpp:tokens_predicted_total`, `llm_model_info`, `llm_model_info_last_run_timestamp_seconds`, `llm_server_up`, and the metrics of `LlmWrongAnswers` | critical, 4 h |
+| `LlmHangs` (`llm-hangs`) | the service `llama-server` or `strata-server` is active, but neither `/metrics` nor `/slots` answers; or it is active, but `/props` does not answer (Strata: the engine is dead or still loading) and the values are under 300 s old; or a slot is busy, and for 5 min no token value of the server moved | without a hang: no answer for 90 s at most (a start), no movement for under 4 min (a long request) | 15 min, so a stuck request is told after about 20 min (about 15 min right after a gap of over 5 min in the data) | `node_systemd_unit_state`, `up{job="llm-llamacpp"}`, `llm_slot_processing`, `llm_slot_context_tokens`, `llm_slot_decoded_tokens`, `llamacpp:prompt_tokens_total`, `llamacpp:tokens_predicted_total`, `llm_model_info`, `llm_model_info_last_run_timestamp_seconds`, `llm_server_up`, and the metrics of `LlmWrongAnswers` | critical, 4 h |
 | `LlmLogErrors` (`llm-log-errors`) | the on-server check counted a new log entry of kind `error`, `hang`, `restart` or `gpu` in the last 15 min; the message names server, check and kind | every one is a fault | none, then on for 1 h 15 min after the last new entry | `llm_check_errors_total` | critical, 4 h |
 | `LlmLowVram` (`llm-low-vram`) | the same for kind `low-vram` | every one is a warning | none, then on for 1 h 15 min after the last new entry | `llm_check_errors_total` | warning, 12 h |
 | `LlmNonFiniteLogits` (`llm-non-finite`) | 3 or more new entries of kind `non-finite` in 24 h | a single one can be harmless | none | `llm_check_errors_total` | warning, 12 h |
@@ -260,9 +260,19 @@ the server ends it, too.
 `LlmRunningWithoutGpu` does not judge an engine that is stopped or loading, one that unloaded its model after idling, a
 llama-server router without a model of its own, and values that are over 300 s old (then `LlmMetricsStale` fires).
 
-`LlmHangs` also fires when a model is still not loaded after 15 min. One sign of life anywhere on the server keeps it
-silent, because a healthy slot that waits behind a long prompt stands still for minutes. If the engine hangs on the
-question of the on-server check, only `LlmWrongAnswers` fires; it says "restart", too.
+`LlmHangs` also fires when a model is still not loaded after 15 min. For a stuck request, one sign of life anywhere on the
+server keeps it silent, because a healthy slot that waits behind a long prompt stands still for minutes. If the engine
+hangs on the question of the on-server check, only `LlmWrongAnswers` fires; it says "restart", too.
+
+Strata is a front-end that starts the engine as a process of its own. Its `/metrics/prometheus` answers without the engine,
+so `up` stays 1. What `LlmHangs` does with a Strata server without an engine depends on why it is gone:
+
+- The engine crashed, or its own watchdog or Strata ended it because it hung: `/props` answers 503. Strata does not load it
+  again by itself, only for the next request. `LlmHangs` fires after 15 min without a loaded engine, also when nobody uses
+  the server. A restart of the service loads it, and so would the next request.
+- The engine was unloaded on purpose: after an idle time (`idle_unload_s`, off by default), by `POST /unload`, or it was not
+  loaded at the start (`--lazy`). `/props` answers and says `is_sleeping`: no alert. The next request loads it; `LlmHangs`
+  fires if that takes over 15 min.
 
 Same for all rules: interval 1 min, no data = OK (`noDataState: OK`), Prometheus not reachable = the last state stays
 (`execErrState: KeepLast`), one message per rule for all servers (`group_by: alertname`). Grafana's defaults apply for
@@ -281,8 +291,11 @@ Not covered:
   of the speed (0.7 to 14 tokens/s for 50 min on 2026-12-05, no alarm);
 - a model whose normal speed is under 15 tokens/s: `LlmFarTooSlow` would fire at every use, so set a lower limit in the
   script first;
-- a Strata answer that takes over 20 min: `LlmHangs` fires although nothing is wrong, because Strata shows nothing while a
-  request runs (longest on record: about 3 min);
+- a Strata answer that takes over 20 min (over 15 min right after a gap of over 5 min in the data): `LlmHangs` fires
+  although nothing is wrong, because Strata shows nothing while a request runs (longest on record: about 3.5 min);
+- a hang while the collector `llm-model-info` is blocked or stopped: `LlmHangs` then sees no stuck request and no dead Strata
+  engine, and old slot values in the file hide an engine that answers nothing. Only `LlmMetricsStale` fires. One possible
+  cause is an AMD GPU driver that hangs, because the collector waits for `amd-smi`;
 - one of two slots that hangs while the other one is used: `LlmHangs` comes after about 20 min in which nothing else moved,
   and ends when the other slot is used again;
 - a hang of a model behind a llama-server router: `LlmHangs` sees only a router that does not answer `/props` any more.
@@ -362,7 +375,10 @@ edit of the relay: the test fails when a checksum is old. During the restart Gra
 
 ### Switch an alert off, or roll back
 
-- One rule: add `paused=True` to its line in the table (`isPaused: true` in the file), run the script, commit.
+- One rule: add `paused=True` to its line in the table (`isPaused: true` in the file), run the script, commit. If it is
+  `LlmWrongAnswers`, also remove `unless on (server) (({WRONG}) > 0)` from `HANGS`: it holds `LlmHangs` back while the test
+  question fails, also when the other rule is paused, and then nobody is told of a hang on that question. The test
+  `test_engine_that_hangs_on_the_question` then has to expect `LlmHangs`, too.
 - Everything: a plain `git revert` is not enough. Grafana only adds and updates rules from files, so the rules would stay in
   its database and keep firing. First set `RULES = []` and
   `DELETED_RULES = ["llm-no-gpu", "llm-far-too-slow", "llm-metrics-stale", "llm-hangs", "llm-log-errors",
