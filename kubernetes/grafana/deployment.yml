@@ -7,6 +7,9 @@ metadata:
     app: grafana
 spec:
   replicas: 1
+  # One Grafana per database (SQLite on the volume): on a roll-out the old pod stops before the new one starts.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: grafana
@@ -14,6 +17,9 @@ spec:
     metadata:
       labels:
         app: grafana
+      annotations:
+        # sha256 of both alert ConfigMap files, written by scripts/gen-llm-alerts.py: Grafana reads them only at start.
+        checksum/alerting: "e2ff064dbfac5616b364713d5f5863855e3e66dc2cce532c008644aaac055e8a"
     spec:
       securityContext:
         runAsNonRoot: true
@@ -74,8 +80,8 @@ spec:
             - name: dashboard-server-inventory
               mountPath: /var/lib/grafana/dashboards/inventory
               readOnly: true
-            # Alerting provisioning (contact point callmebot + mr-jellyfin rules). Rules route via
-            # rule-level notification_settings; the notification policy tree is not provisioned.
+            # Alerting provisioning (contact point callmebot, mr-jellyfin rules, llm-alerts rules). Rules route
+            # via rule-level notification_settings; the notification policy tree is not provisioned.
             - name: alerting
               mountPath: /etc/grafana/provisioning/alerting
               readOnly: true
@@ -105,5 +111,9 @@ spec:
           configMap:
             name: grafana-dashboard-server-inventory
         - name: alerting
-          configMap:
-            name: grafana-alerting
+          projected:
+            sources:
+              - configMap:
+                  name: grafana-alerting
+              - configMap:
+                  name: grafana-alerting-llm

@@ -19,6 +19,9 @@ spec:
     metadata:
       labels:
         app: callmebot-relay
+      annotations:
+        # sha256 of callmebot-relay-configmap.yml, written by scripts/gen-llm-alerts.py: Python reads relay.py only at start.
+        checksum/relay: "b583cc5ce29b9e448ae62fa3187668ff80ed83d884e3f4766a9af911eb9f31b9"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
