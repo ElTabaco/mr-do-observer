@@ -254,7 +254,7 @@ class Table(unittest.TestCase):
     def test_rules_fit_grafana_and_the_message(self):
         for name, r in RULES.items():
             with self.subTest(name):
-                self.assertEqual((r["noDataState"], r["execErrState"], r["isPaused"]), ("OK", "KeepLast", False))
+                self.assertEqual((r["noDataState"], r["execErrState"]), ("OK", "KeepLast"))
                 self.assertEqual(r["data"][1]["model"]["conditions"], [{"evaluator": {"type": "gt", "params": [0]}}])
                 self.assertEqual(r["notification_settings"], {
                     "receiver": "callmebot", "group_by": ["alertname"],
@@ -279,31 +279,39 @@ class Rollback(unittest.TestCase):
         self.addCleanup(setattr, gen, "DELETED_RULES", gen.DELETED_RULES)
 
     def test_one_rule_paused(self):
-        gen.RULES = [dict(gen.RULES[0], paused=True), *gen.RULES[1:]]
-        self.assertEqual([r["isPaused"] for r in gen.alerting()["groups"][0]["rules"]],
-                         [True] + [False] * (len(gen.RULES) - 1))
+        gen.RULES = [dict(gen.RULES[0], paused=True), dict(gen.RULES[1], paused=False)]
+        self.assertEqual([r["isPaused"] for r in gen.alerting()["groups"][0]["rules"]], [True, False])
 
-    def test_the_state_in_the_readme(self):
-        # The change that the README describes, made in a copy: this script must still run and check the files.
-        text = (ROOT / "hosts" / "llm-server" / "README.md").read_text()
-        (deleted,) = re.findall(r"`(DELETED_RULES = \[.+?\])`", text, re.S)
+    def changed(self, new, *tests):
+        """Make this change at the end of the table in a copy of the files, then run this script there (or only these
+        tests): it must still check the files. Returns the new alert file."""
         with tempfile.TemporaryDirectory() as tmp:
             for folder in ("scripts", "kubernetes", "hosts"):
                 shutil.copytree(ROOT / folder, Path(tmp, folder))
             script = Path(tmp, "scripts", "gen-llm-alerts.py")
             code = script.read_text()
             self.assertEqual(code.count("\nDELETED_RULES = []\n"), 1)
-            script.write_text(code.replace("\nDELETED_RULES = []\n", f"\nRULES = []\n{deleted}\n"))
+            script.write_text(code.replace("\nDELETED_RULES = []\n", f"\n{new}\n"))
             subprocess.run([sys.executable, script], check=True, capture_output=True)
-            p = subprocess.run([sys.executable, Path(tmp, "scripts", "test-llm-alerts.py"), "-v"],
+            p = subprocess.run([sys.executable, Path(tmp, "scripts", "test-llm-alerts.py"), "-v", *tests],
                                capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
             for name, _ in inspect.getmembers(Manifests, inspect.isfunction):
                 if name.startswith("test_"):
                     self.assertRegex(p.stderr, rf"(?m)^{name} .*\.\.\. ok$")
             cm = yaml.safe_load(Path(tmp, "kubernetes", "grafana", "alerting-llm-configmap.yml").read_text())
-        self.assertEqual({r["uid"] for r in json.loads(cm["data"]["llm-alerts.yaml"])["deleteRules"]},
+        return json.loads(cm["data"]["llm-alerts.yaml"])
+
+    def test_all_rules_deleted_as_in_the_readme(self):
+        text = (ROOT / "hosts" / "llm-server" / "README.md").read_text()
+        (deleted,) = re.findall(r"`(DELETED_RULES = \[.+?\])`", text, re.S)
+        self.assertEqual({r["uid"] for r in self.changed(f"RULES = []\n{deleted}")["deleteRules"]},
                          {r["uid"] for r in RULES.values()}, "the README does not name every rule")
+
+    def test_one_rule_paused_as_in_the_readme(self):
+        out = self.changed('RULES[-1]["paused"] = True\nDELETED_RULES = []', "Table", "Manifests",
+                           "Rollback.test_one_rule_paused")
+        self.assertIs(out["groups"][0]["rules"][-1]["isPaused"], True)
 
     def test_all_rules_deleted(self):
         gen.DELETED_RULES, gen.RULES = [r["uid"] for r in gen.RULES], []
