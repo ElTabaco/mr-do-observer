@@ -39,7 +39,6 @@ STALE = ("((time() - max by (server) (llm_model_info_last_run_timestamp_seconds)
          'or on (server) (max by (server) (up{job="llm-node"}) == 1)')
 
 
-
 def new_events(kinds, window):
     """New events per counter within the window: the value now minus the lowest value in the window, or minus the last
     value before the window if that was lower (a rise that a gap in the data hid). Unlike increase() it counts exactly,
@@ -90,8 +89,8 @@ RULES = [
                      "journalctl -k --since -30min, and the log of the LLM service."),
     dict(uid="llm-low-vram", title="LlmLowVram", expr=LOW_VRAM, wait="0s", severity="warning",
          summary="the LLM service reports too little free GPU memory",
-         description="Another program may use the GPU: check nvidia-smi (AMD: amd-smi) and stop it, or give the model a "
-                     "smaller context."),
+         description="Another program may use the GPU: check nvidia-smi (AMD: amd-smi) and stop it, or give the model "
+                     "a smaller context."),
     dict(uid="llm-non-finite", title="LlmNonFiniteLogits", expr=NON_FINITE, wait="0s", severity="warning",
          summary="broken numbers (NaN) in the model output, 3 times or more in 24 h",
          description="Answers can be nonsense. Restart the LLM service. If it comes back, check the GPU: temperature, "
@@ -102,8 +101,8 @@ RULES = [
                      "wrong, go back to the last setup that worked."),
     dict(uid="llm-check-not-running", title="LlmCheckNotRunning", expr=NOT_RUNNING, wait="30m", severity="warning",
          summary="the LLM runs, but the check on the server does not, or it cannot read the logs",
-         description="Log errors and wrong answers are not noticed now. On the server look for the timer of the check: "
-                     "systemctl list-timers"),
+         description="Log errors and wrong answers are not noticed now. On the server look for the timer of the "
+                     "check: systemctl list-timers"),
 ]
 
 # uids of rules that were removed from RULES. File provisioning only adds and updates, so a rule dropped from the table
