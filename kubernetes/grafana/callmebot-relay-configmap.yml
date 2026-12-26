@@ -12,10 +12,14 @@ data:
     Grafana's webhook contact point POSTs JSON; CallMeBot (Telegram/WhatsApp) takes a GET with the
     text in the query string. Target URL templates come from the Secret callmebot-relay (key
     "urls", one template per line, "{text}" = URL-encoded message); they are never logged.
+    Answers 200 when at least one target took the message, 502 when none did: Grafana then posts what
+    is true with the next group interval (5 min). The relay remembers nothing between two posts.
     """
+    import html
     import json
     import os
-    import sys
+    import re
+    import threading
     import time
     import urllib.parse
     import urllib.request
@@ -24,6 +28,11 @@ data:
     URLS = [u.strip() for u in os.environ.get("CALLMEBOT_URLS", "").splitlines() if u.strip()]
     MAX_ALERTS = 5
     MAX_LEN = 900
+    TIMEOUT = 20   # s for one target
+    PAUSE = 3      # s between two targets (CallMeBot rate limit)
+    DEADLINE = 25  # s for all targets: Grafana drops the call after 30 s
+    # CallMeBot also refuses with HTTP 200. The words are looked up in the answer without the message.
+    REFUSED = ("invalid", "error", "not allowed", "not authori")
 
 
     def log(msg):
@@ -49,23 +58,54 @@ data:
         return text[:MAX_LEN]
 
 
+    def words(text):
+        """Lower-case words only: no URL encoding, tags, entities, line breaks or punctuation."""
+        text = html.unescape(re.sub("<[^>]*>", " ", urllib.parse.unquote(text)))
+        return " ".join(re.findall("[a-z0-9]+", text.lower()))
+
+
+    def excerpt(answer, template):
+        """The first words of an answer; # stands for every number and every value of the URL."""
+        for value in sorted(map(words, re.findall("=([^&]+)", template)), key=len, reverse=True):
+            answer = answer.replace(value or "#", "#")
+        return " ".join(re.sub(r"\S*[0-9]\S*", "#", answer).split())[:80]
+
+
+    def deliver(target, text, done):
+        """Send the message to one target; done[target] becomes True when CallMeBot took it."""
+        try:
+            url = URLS[target].replace("{text}", urllib.parse.quote(text))
+            req = urllib.request.Request(url, headers={"User-Agent": "mr-callmebot-relay"})
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                # CallMeBot repeats the message in its answer, and an alert may contain "error".
+                answer = words(r.read(20000).decode("utf-8", "replace")).replace(words(text), " ")
+                refused = [w for w in REFUSED if w in answer]
+                done[target] = r.status == 200 and not refused
+                result = "ok" if done[target] else f"refused {refused}"
+                if done[target] and "queued" not in answer:
+                    result += f", but in unknown words: {excerpt(answer, URLS[target])}"
+                log(f"target {target}: HTTP {r.status} {result}")
+        except Exception as exc:  # log its kind and number, never its text: that can hold the URL with the key
+            cause = exc.reason if isinstance(getattr(exc, "reason", None), OSError) else exc
+            number = getattr(cause, "code", None) or getattr(cause, "errno", None) or ""
+            log(f"target {target}: {type(cause).__name__} {number}")
+
+
     def send(text):
-        ok = True
-        for i, tpl in enumerate(URLS):
-            url = tpl.replace("{text}", urllib.parse.quote(text))
-            host = urllib.parse.urlsplit(url).netloc
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "mr-callmebot-relay"})
-                with urllib.request.urlopen(req, timeout=30) as r:
-                    body = r.read(4000).decode("utf-8", "replace")
-                    good = r.status == 200 and "rror" not in body
-                    log(f"target {i} ({host}): HTTP {r.status} {'ok' if good else 'check response'}")
-                    ok &= good
-            except Exception as exc:  # report and continue with the next target
-                log(f"target {i} ({host}): {type(exc).__name__}: {exc}")
-                ok = False
-            time.sleep(3)  # CallMeBot rate limit
-        return ok
+        """True when at least one target took the message within DEADLINE."""
+        end = time.monotonic() + DEADLINE
+        done = [False] * len(URLS)
+        threads = []
+        for target in range(len(URLS)):
+            if target:
+                time.sleep(max(0, min(PAUSE, end - time.monotonic())))
+            threads.append(threading.Thread(target=deliver, args=(target, text, done), daemon=True))
+            threads[-1].start()
+        for t in threads:
+            t.join(max(0, end - time.monotonic()))
+        if not all(done):
+            log(f"not delivered to target(s) {[i for i, ok in enumerate(done) if not ok]}")
+        return any(done)
 
 
     class Handler(BaseHTTPRequestHandler):
