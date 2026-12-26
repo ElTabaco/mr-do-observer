@@ -87,6 +87,7 @@ NO_SLOTS = dict.fromkeys(k for k in SERIES if k.split()[0] in ("busy", "context"
 NO_ANSWER = {**NO_METRICS, **NO_SLOTS, "engine": 0, "model": None, "sleeping": None}
 LOADING = {**NO_ANSWER, "nvidia": 0.3 * GB}
 ENGINE_STOPPED = {**LOADING, "unit": 0, "unit stopped": 1}
+STRATA = {"unit": 0, "strata unit": 1, "busy 1": None, "context 1": None, "decoded 1": None}      # one slot
 # A llama-server router without a model of its own: /props answers, /metrics and /slots refuse (they want a model name).
 ROUTER = {**NO_METRICS, **NO_SLOTS, "model": None, "router": 1, "nvidia": 0.3 * GB}
 
@@ -280,6 +281,128 @@ class MetricsStale(Scenario):
         # up is 0, the engine still answers on its own port: nothing to judge.
         state = {**dict.fromkeys(k for k, metric in SERIES.items() if 'job="llm-node"' in metric), "up": 0}
         self.firing(server(ALPHA, (30, {}), (30, state)), m40=[], m59=[])
+
+
+class Hangs(Scenario):
+    """The service runs, but answers nothing (15 min), or a request makes no progress (20 min: 5 min window + wait)."""
+
+    def setUp(self):
+        self.hangs = [alert("LlmHangs", ALPHA)]
+
+    # ---- it fires --------------------------------------------------------------------------------
+    def test_metrics_and_slots_mute_while_props_answers(self):
+        # llama-server with a stuck main loop: /props does not need that loop.
+        self.firing(server(ALPHA, (30, {}), (40, {**NO_METRICS, **NO_SLOTS}), (20, {})),
+                    m44=[], m46=self.hangs, m69=self.hangs, m72=[])
+
+    def test_nothing_answers(self):
+        for engine, state in (("llama-server", {}), ("strata-server", STRATA)):
+            with self.subTest(engine):
+                self.firing(server(ALPHA, (30, state), (40, {**state, **NO_ANSWER})),
+                            m44=[], m46=self.hangs, m69=self.hangs)
+
+    def test_request_that_never_ends_until_the_service_is_restarted(self):
+        self.firing(server(ALPHA, (30, {}), (40, NOTHING_MOVES), (1, ENGINE_STOPPED), (20, IDLE)),
+                    m49=[], m51=self.hangs, m69=self.hangs, m72=[], m90=[])
+
+    def test_loading_that_never_ends(self):
+        self.firing(server(ALPHA, (40, LOADING)), m14=[], m16=self.hangs, m39=self.hangs)
+
+    def test_only_the_sick_one_of_several_servers_is_named(self):
+        for name, state in (("no answer", NO_ANSWER), ("stuck", NOTHING_MOVES)):
+            with self.subTest(name):
+                self.firing({**server(ALPHA, (30, {}), (40, state)), **server(BETA, (70, {**AMD, **STRATA})),
+                             **server(GAMMA, (70, IDLE))}, m44=[], m51=self.hangs, m69=self.hangs)
+
+    def test_third_server_needs_only_its_label(self):
+        series = {**server(ALPHA, (40, {})), **server(BETA, (40, {**AMD, **IDLE})), **server(GAMMA, (40, NO_ANSWER))}
+        self.firing(series, m14=[], m16=[alert("LlmHangs", GAMMA)])
+
+    def test_one_of_two_slots_hangs_and_nobody_uses_the_other(self):
+        # Slot 1 hangs from minute 10; slot 0 works until minute 50.
+        self.firing(server(ALPHA, (10, {}), (40, {"busy 1": 1, "requests": 2}),
+                           (30, {**IDLE, "busy 1": 1, "requests": 1})), m49=[], m69=[], m72=self.hangs)
+
+    # ---- it stays silent -------------------------------------------------------------------------
+    def silent(self, *phases):
+        """No alert of any rule, at any minute."""
+        self.firing(server(ALPHA, *phases), **{f"m{m}": [] for m in range(1, int(sum(n for n, _ in phases)))})
+
+    def test_idle(self):
+        self.silent((60, IDLE))
+
+    def test_off_while_busy_and_on_again_with_the_old_file(self):
+        # node-exporter serves the old file ("slot busy") until the collector's first run, the model loads.
+        old = {**NO_METRICS, "written": "frozen", "boot": 633 * 60, **{k: 0 for k in COUNTERS if k in NO_SLOTS}}
+        self.silent((30, {}), (3, NOTHING_MOVES), (600, OFF), (1, old), (4, {**LOADING, "boot": 633 * 60}),
+                    (30, {**IDLE, "boot": 633 * 60}))
+
+    def test_scrape_gap_of_4_and_a_half_minutes(self):
+        for gap in (OFF, GAP):
+            for name, state in (("busy", {}), ("idle", IDLE), ("silent request of 16 min", NOTHING_MOVES)):
+                with self.subTest(name, gap=gap):
+                    self.silent((30, {}), (6, state), (4.5, gap), (5.5, state), (30, IDLE))
+
+    def test_engine_restarted(self):
+        self.silent((30, {}), (1, ENGINE_STOPPED), (2, LOADING), (30, {}))
+
+    def test_service_stopped(self):
+        self.silent((30, {}), (60, ENGINE_STOPPED))
+        self.value(server(ALPHA, (30, {}), (60, ENGINE_STOPPED)), 80, "LlmHangs", {ALPHA: 0})
+
+    def test_service_stopped_for_a_test_with_another_one(self):
+        self.silent((30, {}), (60, {**ENGINE_STOPPED, "test unit": 1}))
+
+    def test_silent_request_of_19_minutes(self):
+        # Strata shows nothing while a request runs. After an idle time the values stood still before it, too.
+        for name, before in (("busy", {}), ("idle", IDLE)):
+            with self.subTest(before=name):
+                self.silent((30, before), (19, NOTHING_MOVES), (30, IDLE))
+
+    def test_slot_that_waits_behind_a_long_prompt(self):
+        # Slot 0 reads: only its context grows. Slot 1 waits.
+        self.silent((10, {}), (60, {**NOTHING_MOVES, "context 0": 500, "busy 1": 1, "requests": 2}))
+
+    def test_slot_that_writes_while_no_counter_moves(self):
+        self.silent((10, {}), (60, {**NOTHING_MOVES, "decoded 0": 100}))
+
+    def test_same_prompt_again_and_again(self):
+        # Strata, always busy when seen: the context has the same length every time, the counter shows the answers.
+        self.silent((10, {}), (60, {**NOTHING_MOVES, "tokens": 300, "seconds": 5}))
+
+    def test_same_prompt_again_and_again_with_cancelled_answers(self):
+        self.silent((10, {}), (60, {**NOTHING_MOVES, "read": 300}))
+
+    def test_short_requests_with_pauses(self):
+        self.silent(*[(1, NOTHING_MOVES), (2, IDLE)] * 20)
+
+    def test_one_of_two_slots_hangs_while_the_other_works(self):
+        self.silent((10, {}), (60, {"busy 1": 1, "requests": 2}))
+
+    def test_collector_stopped_while_busy(self):
+        # The file says "busy" for good, although the request ended long ago.
+        self.firing(server(ALPHA, (30, {}), (60, {**IDLE, "busy 0": 1, "written": "frozen"})),
+                    m34=[], m52=[alert("LlmMetricsStale", ALPHA)], m89=[alert("LlmMetricsStale", ALPHA)])
+
+    def test_wrong_metrics_path(self):
+        # The llama-server a Strata host goes back to: Prometheus still asks for Strata's path.
+        self.silent((10, {}), (60, {**IDLE, **NO_METRICS}))
+
+    def test_engine_without_slots(self):
+        self.silent((60, NO_SLOTS))
+
+    def test_loads_for_10_minutes(self):
+        self.silent((10, LOADING), (30, IDLE))
+
+    def test_strata_that_ended_its_idle_engine(self):
+        self.silent((30, STRATA), (60, {**STRATA, **IDLE, **NO_SLOTS}))
+
+    def test_server_without_a_model(self):
+        for name, state in (("router", ROUTER), ("sleeping", {**IDLE, "sleeping": 1, "nvidia": 0.3 * GB})):
+            with self.subTest(name):
+                self.silent((60, state))
+
+    # A hang on the question of the check: WrongAnswers.test_engine_that_hangs_on_the_question (one alert, not two).
 
 
 def log_error(server_name, check, kind):
@@ -502,6 +625,13 @@ class Table(unittest.TestCase):
         summary = RULES["LlmLogErrors"]["annotations"]["summary"]
         self.assertIn("{{ .Labels.check }}", summary)
         self.assertIn("{{ .Labels.kind }}", summary)
+
+    def test_hangs_says_what_to_do_and_what_can_look_the_same(self):
+        r = RULES["LlmHangs"]
+        self.assertEqual((r["uid"], r["for"], r["labels"]["severity"], "keepFiringFor" in r),
+                         ("llm-hangs", "15m", "critical", False))
+        for words in ("restart the LLM service: llama-server or strata-server", "over 20 minutes"):
+            self.assertIn(words, r["annotations"]["description"])
 
     def test_group(self):
         (group,) = gen.alerting()["groups"]

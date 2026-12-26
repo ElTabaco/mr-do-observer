@@ -348,6 +348,6 @@ edit of the relay: the test fails when a checksum is old. During the restart Gra
 - One rule: add `paused=True` to its line in the table (`isPaused: true` in the file), run the script, commit.
 - Everything: a plain `git revert` is not enough. Grafana only adds and updates rules from files, so the rules would stay in
   its database and keep firing. First set `RULES = []` and
-  `DELETED_RULES = ["llm-no-gpu", "llm-far-too-slow", "llm-metrics-stale", "llm-log-errors", "llm-low-vram",
-  "llm-non-finite", "llm-wrong-answers", "llm-check-not-running"]` in the script, run it and commit (the file then has
-  only `deleteRules`). When Grafana has restarted and the folder `LLM Alerts` is empty, revert the commits.
+  `DELETED_RULES = ["llm-no-gpu", "llm-far-too-slow", "llm-metrics-stale", "llm-hangs", "llm-log-errors",
+  "llm-low-vram", "llm-non-finite", "llm-wrong-answers", "llm-check-not-running"]` in the script, run it and commit (the
+  file then has only `deleteRules`). When Grafana has restarted and the folder `LLM Alerts` is empty, revert the commits.
