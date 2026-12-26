@@ -3,16 +3,21 @@
 
 Every scenario feeds synthetic series (15 s scrape interval) to ALL rules of the table and states which alerts
 fire, for which server, at which minute: an alert that is not named must not fire. The manifests are checked
-too: generated files up to date, both alert ConfigMaps mounted, checksums right.
+too: generated files up to date, both alert ConfigMaps mounted, checksums right. When all rules are deleted (rolled
+back, see hosts/llm-server/README.md), only the manifests are checked.
 
 Run: PROMTOOL=/path/to/promtool python3 scripts/test-llm-alerts.py [-v]
 Needs PyYAML and the promtool of the Prometheus version in kubernetes/prometheus/deployment.yml (default: PATH).
 """
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,7 +31,8 @@ PROMTOOL = os.environ.get("PROMTOOL", "promtool")
 spec = importlib.util.spec_from_file_location("gen_llm_alerts", ROOT / "scripts" / "gen-llm-alerts.py")
 gen = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gen)
-RULES = {r["title"]: r for g in gen.alerting()["groups"] for r in g["rules"]}
+RULES = {r["title"]: r for g in gen.alerting().get("groups", []) for r in g["rules"]}
+needs_rules = unittest.skipUnless(RULES, "the table is empty (rolled back): only the files are checked")
 
 ALPHA, BETA, GAMMA = "mr-alpha-server", "mr-beta-server", "mr-gamma-server"
 GB = 10**9
@@ -116,6 +122,7 @@ def promtool(series, checks):
     return "" if p.returncode == 0 else p.stdout + p.stderr
 
 
+@needs_rules
 class Scenario(unittest.TestCase):
     def firing(self, series, **at):
         """firing(series, m5=[alert(...)], m30=[]): exactly these alerts fire at minute 5, none at minute 30."""
@@ -242,6 +249,7 @@ class MetricsStale(Scenario):
         self.firing(server(ALPHA, (30, {}), (30, state)), m40=[], m59=[])
 
 
+@needs_rules
 class Table(unittest.TestCase):
     def test_rules_fit_grafana_and_the_message(self):
         for name, r in RULES.items():
@@ -264,6 +272,7 @@ class Table(unittest.TestCase):
         self.assertEqual((group["name"], group["folder"], group["interval"]), ("llm-alerts", "LLM Alerts", "1m"))
 
 
+@needs_rules
 class Rollback(unittest.TestCase):
     def setUp(self):
         self.addCleanup(setattr, gen, "RULES", gen.RULES)
@@ -273,6 +282,28 @@ class Rollback(unittest.TestCase):
         gen.RULES = [dict(gen.RULES[0], paused=True), *gen.RULES[1:]]
         self.assertEqual([r["isPaused"] for r in gen.alerting()["groups"][0]["rules"]],
                          [True] + [False] * (len(gen.RULES) - 1))
+
+    def test_the_state_in_the_readme(self):
+        # The change that the README describes, made in a copy: this script must still run and check the files.
+        text = (ROOT / "hosts" / "llm-server" / "README.md").read_text()
+        (deleted,) = re.findall(r"`(DELETED_RULES = \[.+?\])`", text, re.S)
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder in ("scripts", "kubernetes", "hosts"):
+                shutil.copytree(ROOT / folder, Path(tmp, folder))
+            script = Path(tmp, "scripts", "gen-llm-alerts.py")
+            code = script.read_text()
+            self.assertEqual(code.count("\nDELETED_RULES = []\n"), 1)
+            script.write_text(code.replace("\nDELETED_RULES = []\n", f"\nRULES = []\n{deleted}\n"))
+            subprocess.run([sys.executable, script], check=True, capture_output=True)
+            p = subprocess.run([sys.executable, Path(tmp, "scripts", "test-llm-alerts.py"), "-v"],
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            for name, _ in inspect.getmembers(Manifests, inspect.isfunction):
+                if name.startswith("test_"):
+                    self.assertRegex(p.stderr, rf"(?m)^{name} .*\.\.\. ok$")
+            cm = yaml.safe_load(Path(tmp, "kubernetes", "grafana", "alerting-llm-configmap.yml").read_text())
+        self.assertEqual({r["uid"] for r in json.loads(cm["data"]["llm-alerts.yaml"])["deleteRules"]},
+                         {r["uid"] for r in RULES.values()}, "the README does not name every rule")
 
     def test_all_rules_deleted(self):
         gen.DELETED_RULES, gen.RULES = [r["uid"] for r in gen.RULES], []
