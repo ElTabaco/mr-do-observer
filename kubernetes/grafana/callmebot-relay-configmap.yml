@@ -40,22 +40,29 @@ data:
 
 
     def render(payload):
+        """The text of the message. It ends with the number of the alerts that have no room in it."""
         alerts = payload.get("alerts") or []
-        lines = []
-        for a in alerts[:MAX_ALERTS]:
+        lines, told = [], set()
+        for a in alerts:
             labels, ann = a.get("labels", {}), a.get("annotations", {})
             state = "RESOLVED" if a.get("status") == "resolved" else "FIRING"
             sev = labels.get("severity", "")
             name = labels.get("alertname", "alert")
             summary = ann.get("summary", "")
             line = f"{state} [{sev}] {name}: {summary}".strip()
-            if state == "FIRING" and ann.get("description"):
-                line += f" | {ann['description']}"
+            how = ann.get("description")
+            if state == "FIRING" and how and how not in told:  # the same instructions only once
+                line += f" | {how}"
+                told.add(how)
             lines.append(line)
-        if len(alerts) > MAX_ALERTS:
-            lines.append(f"... and {len(alerts) - MAX_ALERTS} more")
-        text = "\n".join(lines) or payload.get("title", "Grafana alert")
-        return text[:MAX_LEN]
+        if not lines:
+            return payload.get("title", "Grafana alert")[:MAX_LEN]
+        for shown in range(min(len(lines), MAX_ALERTS), 0, -1):
+            text, hidden = "\n".join(lines[:shown]), len(lines) - shown
+            more = f"\n... and {hidden} more not shown" if hidden else ""
+            if len(text + more) <= MAX_LEN:
+                break
+        return text[:MAX_LEN - len(more)] + more
 
 
     def words(text):

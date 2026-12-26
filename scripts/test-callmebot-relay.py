@@ -8,6 +8,7 @@ of it in some tests, see told().
 Run: python3 scripts/test-callmebot-relay.py [-v]     (needs PyYAML; about 90 s, two tests wait for real timeouts)
 """
 import html
+import itertools
 import json
 import os
 import re
@@ -296,6 +297,44 @@ class Relay(unittest.TestCase):
                 self.relay(path)
                 self.assertEqual(self.post(grafana_payload())[0], 200)
                 self.assertRegex(self.log_text(), r"HTTP 200 ok\n")
+
+    # ---- Several alerts in one message
+    def message(self, *alerts):
+        CallMeBot.calls.clear()
+        self.assertEqual(self.post(group_payload(*alerts))[0], 200)
+        return CallMeBot.calls[0][2]
+
+    def test_the_same_instructions_come_only_once(self):
+        self.relay("/ok")
+        how = {"annotations": {"summary": "s", "description": "Restart it."}}
+        self.assertEqual(self.message(alert("a", **how), alert("b", **how), alert("c", annotations={
+            "summary": "t", "description": "Call somebody."})).splitlines(), [
+            "FIRING [critical] LlmLogErrors: s | Restart it.", "FIRING [critical] LlmLogErrors: s",
+            "FIRING [critical] LlmLogErrors: t | Call somebody."])
+
+    def test_the_message_says_how_many_alerts_it_does_not_show(self):
+        # 1 to 12 alerts, with short and long instructions, the same ones or different ones.
+        self.relay("/ok")
+        for same, size, count in itertools.product((True, False), range(0, 300, 10), (1, 4, 5, 6, 12)):
+            with self.subTest(same=same, size=size, count=count):
+                lines = self.message(*(alert(annotations={
+                    "summary": f"mr-{n}-server: " + 90 * "s", "description": ("d" if same else chr(97 + n)) * size})
+                    for n in range(count))).splitlines()
+                self.assertLessEqual(len("\n".join(lines)), 900)
+                more = re.fullmatch(r"\.\.\. and (\d+) more not shown", lines[-1])
+                shown = lines[:-1] if more else lines
+                self.assertEqual(len(shown) + (int(more[1]) if more else 0), count)
+                for n, line in enumerate(shown):            # whole lines only
+                    self.assertRegex(line, rf"mr-{n}-server: s{{90}}( \| (.)\2{{{size - 1}}})?$" if size else "s{90}$")
+                if size < 200 and (same or size < 40):
+                    self.assertEqual(len(shown), min(count, 5))
+
+    def test_one_very_long_alert_does_not_hide_the_number_of_the_others(self):
+        self.relay("/ok")
+        long = alert(annotations={"summary": 2000 * "x"})
+        self.assertEqual(len(self.message(long)), 900)
+        text = self.message(long, alert("b"), alert("c"))
+        self.assertEqual((len(text), text[-26:]), (900, "x\n... and 2 more not shown"))
 
     # ---- Which messages arrive in the end, when CallMeBot fails for a time or one target fails for good
     def told(self, *incidents, targets=("/ok",), down=None, minutes=300):
