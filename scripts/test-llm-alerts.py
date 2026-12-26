@@ -88,6 +88,10 @@ NO_ANSWER = {**NO_METRICS, **NO_SLOTS, "engine": 0, "model": None, "sleeping": N
 LOADING = {**NO_ANSWER, "nvidia": 0.3 * GB}
 ENGINE_STOPPED = {**LOADING, "unit": 0, "unit stopped": 1}
 STRATA = {"unit": 0, "strata unit": 1, "busy 1": None, "context 1": None, "decoded 1": None}      # one slot
+# Strata is a front-end that starts the engine as a process of its own; /metrics always answers. Engine unloaded on
+# purpose: /props says "sleeping". Engine dead, or not loaded yet: /props refuses (503). /slots is empty in both.
+STRATA_UNLOADED = {**STRATA, **IDLE, **NO_SLOTS, "sleeping": 1, "nvidia": 0.3 * GB}
+STRATA_NO_ENGINE = {**STRATA_UNLOADED, "engine": 0, "model": None, "sleeping": None}
 # A llama-server router without a model of its own: /props answers, /metrics and /slots refuse (they want a model name).
 ROUTER = {**NO_METRICS, **NO_SLOTS, "model": None, "router": 1, "nvidia": 0.3 * GB}
 
@@ -301,6 +305,12 @@ class Hangs(Scenario):
                 self.firing(server(ALPHA, (30, state), (40, {**state, **NO_ANSWER})),
                             m44=[], m46=self.hangs, m69=self.hangs)
 
+    def test_strata_engine_dead_or_loading_for_good_behind_a_front_end_that_answers(self):
+        for name, state in (("nobody asks", {}), ("a request waits for the load", {"requests": 1})):
+            with self.subTest(name):
+                self.firing(server(ALPHA, (30, STRATA), (40, {**STRATA_NO_ENGINE, **state}), (20, STRATA)),
+                            m44=[], m46=self.hangs, m69=self.hangs, m72=[])
+
     def test_request_that_never_ends_until_the_service_is_restarted(self):
         self.firing(server(ALPHA, (30, {}), (40, NOTHING_MOVES), (1, ENGINE_STOPPED), (20, IDLE)),
                     m49=[], m51=self.hangs, m69=self.hangs, m72=[], m90=[])
@@ -347,8 +357,11 @@ class Hangs(Scenario):
         self.silent((30, {}), (1, ENGINE_STOPPED), (2, LOADING), (30, {}))
 
     def test_service_stopped(self):
-        self.silent((30, {}), (60, ENGINE_STOPPED))
-        self.value(server(ALPHA, (30, {}), (60, ENGINE_STOPPED)), 80, "LlmHangs", {ALPHA: 0})
+        for engine, state, stopped in (("llama-server", {}, ENGINE_STOPPED),
+                                       ("strata-server", STRATA, {**STRATA, **LOADING, "strata unit": 0})):
+            with self.subTest(engine):
+                self.silent((30, state), (60, stopped))
+                self.value(server(ALPHA, (30, state), (60, stopped)), 80, "LlmHangs", {ALPHA: 0})
 
     def test_service_stopped_for_a_test_with_another_one(self):
         self.silent((30, {}), (60, {**ENGINE_STOPPED, "test unit": 1}))
@@ -394,8 +407,24 @@ class Hangs(Scenario):
     def test_loads_for_10_minutes(self):
         self.silent((10, LOADING), (30, IDLE))
 
-    def test_strata_that_ended_its_idle_engine(self):
-        self.silent((30, STRATA), (60, {**STRATA, **IDLE, **NO_SLOTS}))
+    def test_strata_that_unloaded_its_idle_engine_and_loads_it_for_the_next_request(self):
+        self.silent((30, STRATA), (60, STRATA_UNLOADED), (10, {**STRATA_NO_ENGINE, "requests": 1}), (30, STRATA))
+
+    def test_strata_that_loads_its_dead_engine_again_for_10_minutes(self):
+        self.silent((30, STRATA), (10, STRATA_NO_ENGINE), (30, STRATA))
+
+    def test_strata_switched_off_with_a_dead_engine_and_on_again_with_the_old_file(self):
+        boot = {"boot": 640 * 60}
+        self.silent((30, STRATA), (10, STRATA_NO_ENGINE), (600, OFF),
+                    (1, {**STRATA_NO_ENGINE, **NO_METRICS, **boot, "written": "frozen"}),
+                    (4, {**STRATA, **LOADING, **boot}), (30, {**STRATA, **boot}))
+
+    def test_collector_stopped_while_strata_loaded_its_engine(self):
+        # The file says "no engine" for good, although the engine works again.
+        stale = [alert("LlmMetricsStale", ALPHA)]
+        self.firing(server(ALPHA, (30, STRATA), (2, STRATA_NO_ENGINE),
+                           (60, {**STRATA_NO_ENGINE, "written": "frozen", "tokens": 1200, "seconds": 15})),
+                    m36=[], m44=stale, m50=stale, m91=stale)
 
     def test_server_without_a_model(self):
         for name, state in (("router", ROUTER), ("sleeping", {**IDLE, "sleeping": 1, "nvidia": 0.3 * GB})):
@@ -630,8 +659,11 @@ class Table(unittest.TestCase):
         r = RULES["LlmHangs"]
         self.assertEqual((r["uid"], r["for"], r["labels"]["severity"], "keepFiringFor" in r),
                          ("llm-hangs", "15m", "critical", False))
-        for words in ("restart the LLM service: llama-server or strata-server", "over 20 minutes"):
+        # The two services exclude each other: starting llama-server on a Strata host stops the engine that is wanted.
+        for words in ("restart the active service: strata-server if it is active, otherwise llama-server",
+                      "over 20 min"):
             self.assertIn(words, r["annotations"]["description"])
+        self.assertIn("its engine does not answer, or a request makes no progress", r["annotations"]["summary"])
 
     def test_group(self):
         (group,) = gen.alerting()["groups"]

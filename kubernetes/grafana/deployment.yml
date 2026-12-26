@@ -19,7 +19,7 @@ spec:
         app: grafana
       annotations:
         # sha256 of both alert ConfigMap files, written by scripts/gen-llm-alerts.py: Grafana reads them only at start.
-        checksum/alerting: "b44a7777cb70d4eab31b40040ea46100294b0f6b09b37b004164554c13266b9b"
+        checksum/alerting: "ef9a1e5f1bf752e586c918e6592000900ceb498db3f1ab627f132b8ac5f28351"
     spec:
       securityContext:
         runAsNonRoot: true
