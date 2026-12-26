@@ -50,10 +50,21 @@ SERIES = {
     "tokens": 'llamacpp:tokens_predicted_total{job="llm-llamacpp"',
     "seconds": 'llamacpp:tokens_predicted_seconds_total{job="llm-llamacpp"',
     "requests": 'llamacpp:requests_processing{job="llm-llamacpp"',
+    "boot": 'node_boot_time_seconds{job="llm-node"',
+    # The on-server check. "errors kernel gpu" = the counter llm_check_errors_total of that check and kind.
+    **{f"run {c}": f'llm_check_last_run_timestamp_seconds{{check="{c}",job="llm-node"'
+       for c in ("serverlog", "kernel", "answer")},
+    **{f"readable {c}": f'llm_check_read_ok{{check="{c}",job="llm-node"' for c in ("serverlog", "kernel")},
+    "judged": 'llm_check_last_result_timestamp_seconds{check="answer",job="llm-node"',
+    "failures": 'llm_check_failures_in_a_row{check="answer",job="llm-node"',
+    **{f"errors {c} {k}": f'llm_check_errors_total{{check="{c}",job="llm-node",kind="{k}",source="journal"'
+       for c in ("serverlog", "kernel") for k in ("error", "hang", "low-vram", "restart", "non-finite", "gpu")},
 }
 # A healthy, busy server: 80 tokens/s, one request at a time. tokens / seconds: increase per 15 s.
 HEALTHY = {"up": 1, "engine": 1, "model": 1, "router": None, "sleeping": 0, "written": "clock", "nvidia": 30 * GB,
-           "amd": None, "tokens": 1200, "seconds": 15, "requests": 1}
+           "amd": None, "tokens": 1200, "seconds": 15, "requests": 1, "boot": 0, "judged": "clock",
+           **{k: "clock" if k[:4] == "run " else int(k[:9] == "readable ") for k in SERIES
+              if k.split()[0] in ("run", "readable", "failures", "errors")}}
 IDLE = {"tokens": 0, "seconds": 0, "requests": 0}
 AMD = {"nvidia": None, "amd": 30 * GB}
 NO_GPU = {"nvidia": None}
@@ -64,7 +75,7 @@ ENGINE_STOPPED = {"engine": 0, "model": None, "sleeping": None, "nvidia": 0.3 * 
 
 def server(name, *phases):
     """The series of one LLM server. A phase is (minutes, state): OFF, GAP, or the changes against HEALTHY.
-    None = series missing; written: "clock" = the collector runs, "frozen" = its file keeps the last value."""
+    None = series missing. Timestamps: "clock" = written all the time, "frozen" = the file keeps the last value."""
     out = {}
     for key, metric in SERIES.items():
         parts, now, total, stamp, present = [], 0, 0, 0, False
@@ -104,8 +115,9 @@ def expr(name):
     return RULES[name]["data"][0]["model"]["expr"]
 
 
-def promtool(series, checks):
-    """Run promtool; checks = [(minute, PromQL, {series: value})]. Returns "" or promtool's failure report."""
+def promtool(series, checks, alerts=True):
+    """Run promtool; checks = [(minute, PromQL, {series: value})]. Returns "" or promtool's failure report.
+    alerts=False: only the PromQL of the checks, without the alert rules."""
     rules = [{"alert": name, "expr": f"({expr(name)}) > 0", "for": r["for"], "labels": r["labels"],
               **({"keep_firing_for": r["keepFiringFor"]} if "keepFiringFor" in r else {})}
              for name, r in RULES.items()]
@@ -117,7 +129,7 @@ def promtool(series, checks):
         Path(tmp, "rules.json").write_text(json.dumps(
             {"groups": [{"name": "llm-alerts", "interval": "1m", "rules": rules}]}))
         Path(tmp, "test.json").write_text(json.dumps(
-            {"rule_files": ["rules.json"], "evaluation_interval": "1m", "tests": [test]}))
+            {"rule_files": ["rules.json"] * alerts, "evaluation_interval": "1m", "tests": [test]}))
         p = subprocess.run([PROMTOOL, "test", "rules", "test.json"], cwd=tmp, capture_output=True, text=True)
     return "" if p.returncode == 0 else p.stdout + p.stderr
 
@@ -131,21 +143,24 @@ class Scenario(unittest.TestCase):
 
     def value(self, series, minute, name, want):
         """The rule's own expression at this minute: want = {server: value}; a server not named has no value."""
-        self.assertEqual(promtool(series, [(minute, expr(name), {f'{{server="{k}"}}': v for k, v in want.items()})]),
-                         "")
+        want = {(k if "{" in k else f'{{server="{k}"}}'): v for k, v in want.items()}
+        self.assertEqual(promtool(series, [(minute, expr(name), want)], alerts=False), "")
 
 
 class Healthy(Scenario):
     def test_busy_and_idle_servers_have_the_value_0_in_every_rule(self):
         series = {**server(ALPHA, (60, {})), **server(BETA, (60, {**AMD, **IDLE}))}
-        for name in ("LlmRunningWithoutGpu", "LlmFarTooSlow", "LlmMetricsStale"):
+        for name in RULES:
+            want = {ALPHA: 0, BETA: 0} if name != "LlmLogErrors" else {
+                f'{{check="{c}",kind="{k}",server="{srv}"}}': 0 for srv in (ALPHA, BETA)
+                for c in ("serverlog", "kernel") for k in ("error", "hang", "restart", "gpu")}
             with self.subTest(name):
-                self.value(series, 45, name, {ALPHA: 0, BETA: 0})
+                self.value(series, 45, name, want)
         self.firing(series, m1=[], m10=[], m59=[])
 
     def test_server_switched_off_has_no_value_and_no_alarm(self):
         series = server(ALPHA, (30, {}), (60, OFF))
-        for name in ("LlmRunningWithoutGpu", "LlmFarTooSlow", "LlmMetricsStale"):
+        for name in RULES:
             with self.subTest(name):
                 self.value(series, 60, name, {})
         self.firing(series, m31=[], m36=[], m89=[])
@@ -249,6 +264,164 @@ class MetricsStale(Scenario):
         self.firing(server(ALPHA, (30, {}), (30, state)), m40=[], m59=[])
 
 
+def log_error(server_name, check, kind):
+    return alert("LlmLogErrors", server_name, check=check, kind=kind)
+
+
+class LogErrors(Scenario):
+    def test_every_kind_names_server_check_and_kind(self):
+        for check, kind in (("serverlog", "error"), ("serverlog", "hang"), ("serverlog", "restart"), ("kernel", "gpu")):
+            with self.subTest(kind):
+                self.firing(server(ALPHA, (30, {}), (60, {f"errors {check} {kind}": 1})),
+                            m29=[], m31=[log_error(ALPHA, check, kind)], m44=[log_error(ALPHA, check, kind)], m46=[])
+
+    def test_two_servers_and_two_kinds_are_four_alerts_or_less(self):
+        series = {**server(ALPHA, (30, {}), (30, {"errors kernel gpu": 2, "errors serverlog hang": 1})),
+                  **server(BETA, (30, AMD), (30, {**AMD, "errors kernel gpu": 1}))}
+        self.firing(series, m32=[log_error(ALPHA, "kernel", "gpu"), log_error(ALPHA, "serverlog", "hang"),
+                                 log_error(BETA, "kernel", "gpu")])
+        self.value(server(ALPHA, (30, {}), (30, {"errors kernel gpu": 2})), 32, "LlmLogErrors", {
+            f'{{check="{c}",kind="{k}",server="{ALPHA}"}}': 2 * (k == "gpu" and c == "kernel")
+            for c in ("serverlog", "kernel") for k in ("error", "hang", "restart", "gpu")})
+
+    def test_old_values_after_a_power_off(self):
+        old = {"errors kernel gpu": 3, "errors serverlog error": 7}
+        self.firing(server(ALPHA, (60, old), (600, OFF), (60, old)), m58=[], m661=[], m665=[], m680=[], m719=[])
+
+    def test_old_values_after_more_days_off_than_the_rule_looks_back(self):
+        old = {"errors kernel gpu": 3}
+        zero = {f'{{check="{c}",kind="{k}",server="{ALPHA}"}}': 0 for c in ("serverlog", "kernel")
+                for k in ("error", "hang", "restart", "gpu")}
+        self.value(server(ALPHA, (60, old), (8 * 1440, OFF), (60, old)), 11581, "LlmLogErrors", zero)
+
+    def test_rise_hidden_by_a_gap(self):
+        # The last sample before the gap is 3, the first one after it 4.
+        for gap in (OFF, GAP):
+            with self.subTest(gap):
+                self.firing(server(ALPHA, (60, {"errors kernel gpu": 3}), (120, gap), (60, {"errors kernel gpu": 4})),
+                            m59=[], m181=[log_error(ALPHA, "kernel", "gpu")], m194=[log_error(ALPHA, "kernel", "gpu")],
+                            m197=[])
+
+    def test_counter_reset(self):
+        # The state was lost: 5 -> 0 is no error, the first new one after it is.
+        self.firing(server(ALPHA, (60, {"errors kernel gpu": 5}), (60, {}), (60, {"errors kernel gpu": 1})),
+                    m61=[], m75=[], m119=[], m121=[log_error(ALPHA, "kernel", "gpu")])
+        self.firing(server(ALPHA, (60, {"errors kernel gpu": 5}), (5, {}), (60, {"errors kernel gpu": 1})),
+                    m64=[], m66=[log_error(ALPHA, "kernel", "gpu")])
+
+    def test_reset_and_new_error_within_a_gap(self):
+        self.firing(server(ALPHA, (60, {"errors kernel gpu": 5}), (60, {}), (60, OFF), (60, {"errors kernel gpu": 1})),
+                    m119=[], m181=[log_error(ALPHA, "kernel", "gpu")])
+
+    def test_file_that_came_back(self):
+        gone = {k: None for k in SERIES if k.split()[0] in ("run", "readable", "judged", "failures", "errors")}
+        for name, minutes, count in (("same", 20, 5), ("same, short", 3, 5), ("an older copy", 20, 3),
+                                     ("an older copy, short", 3, 3)):
+            with self.subTest(name):
+                end = 60 + minutes
+                self.firing(server(ALPHA, (60, {"errors kernel gpu": 5}), (minutes, gone),
+                                   (60, {"errors kernel gpu": count})),
+                            **{f"m{end + x}": [] for x in (0, 1, 5, 14, 16, 40)})
+
+    def test_first_file_after_the_installation(self):
+        gone = {k: None for k in SERIES if k.split()[0] in ("run", "readable", "judged", "failures", "errors")}
+        self.firing(server(ALPHA, (20, gone), (30, {}), (30, {"errors serverlog error": 1})),
+                    m21=[], m35=[], m49=[], m51=[log_error(ALPHA, "serverlog", "error")])
+
+
+class LowVram(Scenario):
+    def test_low_vram_is_its_own_alert(self):
+        self.firing(server(ALPHA, (30, {}), (60, {"errors serverlog low-vram": 1})),
+                    m29=[], m31=[alert("LlmLowVram", ALPHA)], m46=[])
+
+    def test_old_values_after_a_power_off(self):
+        old = {"errors serverlog low-vram": 3}
+        self.firing(server(ALPHA, (60, old), (600, OFF), (60, old)), m661=[], m719=[])
+
+
+class NonFiniteLogits(Scenario):
+    def test_third_one_within_24_hours(self):
+        series = server(ALPHA, (60, {}), (600, {"errors serverlog non-finite": 1}),
+                        (600, {"errors serverlog non-finite": 2}), (300, {"errors serverlog non-finite": 3}))
+        self.firing(series, m1258=[], m1261=[alert("LlmNonFiniteLogits", ALPHA)],
+                    m1499=[alert("LlmNonFiniteLogits", ALPHA)], m1502=[])
+
+    def test_two_are_never_counted_as_three(self):
+        # The window holds the two samples 4 and 6: increase() would extrapolate the rise of 2 to 3.
+        series = server(ALPHA, (0.75, OFF), (0.25, {"errors serverlog non-finite": 4}),
+                        (30, {"errors serverlog non-finite": 6}))
+        self.firing(series, m1=[], m2=[], m20=[])
+
+    def test_old_values_after_a_power_off(self):
+        old = {"errors serverlog non-finite": 9}
+        self.firing(server(ALPHA, (60, old), (3000, OFF), (60, old)), m3061=[], m3119=[])
+
+
+class WrongAnswers(Scenario):
+    def setUp(self):
+        self.wrong = [alert("LlmWrongAnswers", ALPHA)]
+
+    def test_second_failure_in_a_row(self):
+        self.firing(server(ALPHA, (30, {}), (5, {"failures": 1}), (30, {"failures": 2}), (30, {})),
+                    m34=[], m36=self.wrong, m64=self.wrong, m66=[])
+
+    def test_question_skipped_while_the_server_is_busy(self):
+        # Nothing new was judged: the last result still counts.
+        self.firing(server(ALPHA, (10, {"failures": 2}), (180, {"failures": 2, "judged": "frozen"})), m189=self.wrong)
+
+    def test_old_value_after_a_power_off(self):
+        # On again: first the old file, then runs without a judged question (the model loads), then a right answer.
+        on = {"failures": 2, "judged": "frozen", "boot": 660 * 60}
+        self.firing(server(ALPHA, (60, {"failures": 2}), (600, OFF), (3, {**on, "run answer": "frozen"}), (10, on),
+                           (30, {"boot": 660 * 60})), m59=self.wrong, m661=[], m662=[], m664=[], m672=[], m690=[])
+
+    def test_still_wrong_after_a_reboot(self):
+        self.firing(server(ALPHA, (60, {"failures": 2}), (3, OFF), (30, {"failures": 3, "boot": 62 * 60})),
+                    m64=self.wrong, m90=self.wrong)
+
+    def test_check_stopped(self):
+        # After 30 min the old result proves nothing any more; LlmCheckNotRunning takes over.
+        stopped = dict.fromkeys(("run serverlog", "run kernel", "run answer", "judged"), "frozen")
+        self.firing(server(ALPHA, (30, {"failures": 2}), (90, {"failures": 2, **stopped})),
+                    m58=self.wrong, m61=[], m92=[alert("LlmCheckNotRunning", ALPHA)])
+
+
+class CheckNotRunning(Scenario):
+    gone = {k: None for k in SERIES if k.split()[0] in ("run", "readable", "judged", "failures", "errors")}
+
+    def setUp(self):
+        self.missing = [alert("LlmCheckNotRunning", ALPHA)]
+
+    def test_never_installed(self):
+        self.firing({**server(ALPHA, (60, self.gone)), **server(BETA, (60, AMD))}, m29=[], m31=self.missing)
+
+    def test_one_part_stopped(self):
+        # 30 min until the last run counts as old, then 30 min of waiting.
+        for part in ("serverlog", "kernel", "answer"):
+            with self.subTest(part):
+                self.firing(server(ALPHA, (30, {}), (90, {f"run {part}": "frozen"})), m89=[], m92=self.missing)
+
+    def test_log_not_readable(self):
+        for part in ("serverlog", "kernel"):
+            with self.subTest(part):
+                self.firing(server(ALPHA, (30, {}), (60, {f"readable {part}": 0})), m59=[], m61=self.missing)
+
+    def test_one_log_check_is_missing(self):
+        self.firing(server(ALPHA, (60, {"run kernel": None, "readable kernel": None})), m31=self.missing)
+
+    def test_no_answer_part(self):
+        # A server may run the log checks only.
+        self.firing(server(ALPHA, (90, {"run answer": None, "judged": None, "failures": None})), m89=[])
+
+    def test_engine_stopped(self):
+        self.firing(server(ALPHA, (90, {**ENGINE_STOPPED, **self.gone})), m89=[])
+
+    def test_switched_on_after_a_long_time(self):
+        old = dict.fromkeys(("run serverlog", "run kernel", "run answer", "judged"), "frozen")
+        self.firing(server(ALPHA, (30, {}), (600, OFF), (3, {**old, "boot": 630 * 60}), (60, {"boot": 630 * 60})),
+                    m631=[], m634=[], m665=[], m690=[])
+
+
 @needs_rules
 class Table(unittest.TestCase):
     def test_rules_fit_grafana_and_the_message(self):
@@ -266,6 +439,11 @@ class Table(unittest.TestCase):
         self.assertEqual(len({r["uid"] for r in RULES.values()}), len(RULES))
         self.assertIn("no GPU memory in use, or GPU not readable",
                       RULES["LlmRunningWithoutGpu"]["annotations"]["summary"])
+
+    def test_log_errors_name_the_check_and_the_kind(self):
+        summary = RULES["LlmLogErrors"]["annotations"]["summary"]
+        self.assertIn("{{ .Labels.check }}", summary)
+        self.assertIn("{{ .Labels.kind }}", summary)
 
     def test_group(self):
         (group,) = gen.alerting()["groups"]

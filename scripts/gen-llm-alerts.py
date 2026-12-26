@@ -38,6 +38,36 @@ SLOW = (f"(sum by (server) (increase(llamacpp:tokens_predicted_total[10m])) / {S
 STALE = ("((time() - max by (server) (llm_model_info_last_run_timestamp_seconds)) > bool 300) "
          'or on (server) (max by (server) (up{job="llm-node"}) == 1)')
 
+
+
+def new_events(kinds, window):
+    """New events per counter within the window: the value now minus the lowest value in the window, or minus the last
+    value before the window if that was lower (a rise that a gap in the data hid). Unlike increase() it counts exactly,
+    and a counter that was reset, or a file that came back with old values, is no event."""
+    counter = f'llm_check_errors_total{{kind=~"{kinds}"}}'
+    lowest = f"min_over_time({counter}[{window}])"
+    return f"({counter} - ((last_over_time({counter}[7d] offset {window}) < {lowest}) or {lowest}))"
+
+
+LOG_ERRORS = f"sum by (server, check, kind) ({new_events('error|hang|restart|gpu', '15m')})"
+LOW_VRAM = f"sum by (server) ({new_events('low-vram', '15m')})"
+NON_FINITE = f"sum by (server) ({new_events('non-finite', '24h')}) >= bool 3"
+
+# The textfile keeps its last values while the server is off: a result counts only if it was judged after the last
+# boot and the check still runs. A skipped question changes nothing.
+FAILURES = 'max by (server) (llm_check_failures_in_a_row{check="answer"})'
+WRONG = (f"(({FAILURES} >= 2) "
+         'unless on (server) (max by (server) (llm_check_last_result_timestamp_seconds{check="answer"}) '
+         "< max by (server) (node_boot_time_seconds)) "
+         'unless on (server) (time() - max by (server) (llm_check_last_run_timestamp_seconds{check="answer"}) > 1800)) '
+         f"or on (server) (0 * {FAILURES})")
+
+# In order: every part of the check ran in the last 30 min, and both logs (serverlog, kernel) are there and readable.
+CHECK_RUNS = ("(time() - min by (server) (llm_check_last_run_timestamp_seconds) < 1800) "
+              "and on (server) (sum by (server) (llm_check_read_ok) == 2)")
+NOT_RUNNING = (f"((max by (server) (llm_server_up) == 1) unless on (server) ({CHECK_RUNS})) "
+               "or on (server) (0 * max by (server) (llm_server_up))")
+
 # ---------------------------------------------------------------------------------------------
 # The rule table. keep = keep firing for this long after the last hit; paused=True switches a rule off.
 RULES = [
@@ -53,6 +83,27 @@ RULES = [
          summary="the LLM values are missing or older than 5 minutes",
          description="The other LLM alerts are blind for this server. On the server run: "
                      "systemctl status llm-model-info.timer llm-model-info.service"),
+    # From the check that runs on the server every 5 minutes (llm_check_* metrics).
+    dict(uid="llm-log-errors", title="LlmLogErrors", expr=LOG_ERRORS, wait="0s", severity="critical",
+         summary='new log entries of kind "{{ .Labels.kind }}" (check "{{ .Labels.check }}")',
+         description="kernel = kernel log, serverlog = log of the LLM service. On the server read the last 30 minutes: "
+                     "journalctl -k --since -30min, and the log of the LLM service."),
+    dict(uid="llm-low-vram", title="LlmLowVram", expr=LOW_VRAM, wait="0s", severity="warning",
+         summary="the LLM service reports too little free GPU memory",
+         description="Another program may use the GPU: check nvidia-smi (AMD: amd-smi) and stop it, or give the model a "
+                     "smaller context."),
+    dict(uid="llm-non-finite", title="LlmNonFiniteLogits", expr=NON_FINITE, wait="0s", severity="warning",
+         summary="broken numbers (NaN) in the model output, 3 times or more in 24 h",
+         description="Answers can be nonsense. Restart the LLM service. If it comes back, check the GPU: temperature, "
+                     "memory errors, driver."),
+    dict(uid="llm-wrong-answers", title="LlmWrongAnswers", expr=WRONG, wait="0s", severity="critical",
+         summary="the test question failed 2 times or more in a row",
+         description="Do not trust this model now. Ask it something yourself and restart the LLM service. If it stays "
+                     "wrong, go back to the last setup that worked."),
+    dict(uid="llm-check-not-running", title="LlmCheckNotRunning", expr=NOT_RUNNING, wait="30m", severity="warning",
+         summary="the LLM runs, but the check on the server does not, or it cannot read the logs",
+         description="Log errors and wrong answers are not noticed now. On the server look for the timer of the check: "
+                     "systemctl list-timers"),
 ]
 
 # uids of rules that were removed from RULES. File provisioning only adds and updates, so a rule dropped from the table
