@@ -216,7 +216,7 @@ Folder `LLM Alerts`, group `llm-alerts`. The rules are in the table of `scripts/
 
 | Rule (uid) | Fires when | Basis of the limit | Wait | Metrics | Severity, repeat |
 |---|---|---|---|---|---|
-| `LlmRunningWithoutGpu` (`llm-no-gpu`) | a model runs, but all GPUs together have 4 GB or less in use, or no GPU value arrives | with a model loaded 25 GB or more were in use, without one under 0.1 GB | 5 min | `llm_model_info`, `llm_model_sleeping`, `llm_model_info_last_run_timestamp_seconds`, `llm_server_up`, `nvidia_smi_memory_used_bytes`, `llm_gpu_memory_used_bytes` | critical, 4 h |
+| `LlmRunningWithoutGpu` (`llm-no-gpu`) | a model runs, but all GPUs together have 4 GB or less in use, or no GPU value arrives | with a model loaded 25 GB or more were in use, an idle GPU under 1 GB | 5 min | `llm_model_info`, `llm_model_sleeping`, `llm_model_info_last_run_timestamp_seconds`, `llm_server_up`, `nvidia_smi_memory_used_bytes`, `llm_gpu_memory_used_bytes` | critical, 4 h |
 | `LlmFarTooSlow` (`llm-far-too-slow`) | under 15 tokens/s over the last 10 min, with more than 20 s of writing, and never more than one request at a time in the last 20 min | on the CPU 9 tokens/s, normal 65 or more; 20 gave one false alarm (19.3 with an old model under load) | 5 min, then on for 1 h after the last slow value | `llamacpp:tokens_predicted_total`, `llamacpp:tokens_predicted_seconds_total`, `llamacpp:requests_processing` | warning, 12 h |
 | `LlmMetricsStale` (`llm-metrics-stale`) | node-exporter answers, but the values of `llm-model-info` are over 300 s old or were never written | the timer runs every 10 s; normal age under 30 s | 5 min | `llm_model_info_last_run_timestamp_seconds`, `up{job="llm-node"}` | warning, 12 h |
 
@@ -237,7 +237,12 @@ Not covered:
 - a model that needs 4 GB GPU memory or less: `LlmRunningWithoutGpu` would fire all the time, so set a lower limit in
   the script first;
 - models that a llama-server router starts itself (`/props` of the router names no model);
-- low speed on a server that always has two or more requests at once.
+- low speed when two or more requests ran at the same time at any moment of the last 20 min: each one gets only a share
+  of the speed (0.7 to 14 tokens/s for 50 min on 2026-12-05, no alarm);
+- a model whose normal speed is under 15 tokens/s: `LlmFarTooSlow` would fire at every use, so set a lower limit in the
+  script first;
+- an engine that hangs while its service still runs: it answers nothing any more, or a request never ends. No rule sees
+  that. Signs: `up{job="llm-llamacpp"}` is 0, or a slot stays busy and writes no new token (dashboard row Context window).
 
 ### Files and values
 
