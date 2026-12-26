@@ -213,6 +213,333 @@ data:
                 ],
                 "repeat_interval": "12h"
               }
+            },
+            {
+              "uid": "llm-log-errors",
+              "title": "LlmLogErrors",
+              "condition": "C",
+              "data": [
+                {
+                  "refId": "A",
+                  "relativeTimeRange": {
+                    "from": 900,
+                    "to": 0
+                  },
+                  "datasourceUid": "PBFA97CFB590B2093",
+                  "model": {
+                    "refId": "A",
+                    "expr": "sum by (server, check, kind) ((llm_check_errors_total{kind=~\"error|hang|restart|gpu\"} - ((last_over_time(llm_check_errors_total{kind=~\"error|hang|restart|gpu\"}[7d] offset 15m) < min_over_time(llm_check_errors_total{kind=~\"error|hang|restart|gpu\"}[15m])) or min_over_time(llm_check_errors_total{kind=~\"error|hang|restart|gpu\"}[15m]))))",
+                    "instant": true,
+                    "range": false,
+                    "intervalMs": 15000,
+                    "maxDataPoints": 43200
+                  }
+                },
+                {
+                  "refId": "C",
+                  "relativeTimeRange": {
+                    "from": 0,
+                    "to": 0
+                  },
+                  "datasourceUid": "__expr__",
+                  "model": {
+                    "refId": "C",
+                    "type": "threshold",
+                    "expression": "A",
+                    "conditions": [
+                      {
+                        "evaluator": {
+                          "type": "gt",
+                          "params": [
+                            0
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ],
+              "for": "0s",
+              "keepFiringFor": "1h",
+              "noDataState": "OK",
+              "execErrState": "KeepLast",
+              "labels": {
+                "severity": "critical",
+                "project": "llm-alerts"
+              },
+              "annotations": {
+                "summary": "{{ .Labels.server }}: new log entries of kind \"{{ .Labels.kind }}\" (check \"{{ .Labels.check }}\")",
+                "description": "kernel = kernel log, serverlog = log of the LLM service. On the server read the last 2 hours: journalctl -k --since -2h, and the log of the LLM service."
+              },
+              "isPaused": false,
+              "notification_settings": {
+                "receiver": "callmebot",
+                "group_by": [
+                  "alertname"
+                ],
+                "repeat_interval": "4h"
+              }
+            },
+            {
+              "uid": "llm-low-vram",
+              "title": "LlmLowVram",
+              "condition": "C",
+              "data": [
+                {
+                  "refId": "A",
+                  "relativeTimeRange": {
+                    "from": 900,
+                    "to": 0
+                  },
+                  "datasourceUid": "PBFA97CFB590B2093",
+                  "model": {
+                    "refId": "A",
+                    "expr": "sum by (server) ((llm_check_errors_total{kind=~\"low-vram\"} - ((last_over_time(llm_check_errors_total{kind=~\"low-vram\"}[7d] offset 15m) < min_over_time(llm_check_errors_total{kind=~\"low-vram\"}[15m])) or min_over_time(llm_check_errors_total{kind=~\"low-vram\"}[15m]))))",
+                    "instant": true,
+                    "range": false,
+                    "intervalMs": 15000,
+                    "maxDataPoints": 43200
+                  }
+                },
+                {
+                  "refId": "C",
+                  "relativeTimeRange": {
+                    "from": 0,
+                    "to": 0
+                  },
+                  "datasourceUid": "__expr__",
+                  "model": {
+                    "refId": "C",
+                    "type": "threshold",
+                    "expression": "A",
+                    "conditions": [
+                      {
+                        "evaluator": {
+                          "type": "gt",
+                          "params": [
+                            0
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ],
+              "for": "0s",
+              "keepFiringFor": "1h",
+              "noDataState": "OK",
+              "execErrState": "KeepLast",
+              "labels": {
+                "severity": "warning",
+                "project": "llm-alerts"
+              },
+              "annotations": {
+                "summary": "{{ .Labels.server }}: the LLM service reports too little free GPU memory",
+                "description": "Another program may use the GPU: check nvidia-smi (AMD: amd-smi) and stop it, or give the model a smaller context."
+              },
+              "isPaused": false,
+              "notification_settings": {
+                "receiver": "callmebot",
+                "group_by": [
+                  "alertname"
+                ],
+                "repeat_interval": "12h"
+              }
+            },
+            {
+              "uid": "llm-non-finite",
+              "title": "LlmNonFiniteLogits",
+              "condition": "C",
+              "data": [
+                {
+                  "refId": "A",
+                  "relativeTimeRange": {
+                    "from": 900,
+                    "to": 0
+                  },
+                  "datasourceUid": "PBFA97CFB590B2093",
+                  "model": {
+                    "refId": "A",
+                    "expr": "sum by (server) ((llm_check_errors_total{kind=~\"non-finite\"} - ((last_over_time(llm_check_errors_total{kind=~\"non-finite\"}[7d] offset 24h) < min_over_time(llm_check_errors_total{kind=~\"non-finite\"}[24h])) or min_over_time(llm_check_errors_total{kind=~\"non-finite\"}[24h])))) >= bool 3",
+                    "instant": true,
+                    "range": false,
+                    "intervalMs": 15000,
+                    "maxDataPoints": 43200
+                  }
+                },
+                {
+                  "refId": "C",
+                  "relativeTimeRange": {
+                    "from": 0,
+                    "to": 0
+                  },
+                  "datasourceUid": "__expr__",
+                  "model": {
+                    "refId": "C",
+                    "type": "threshold",
+                    "expression": "A",
+                    "conditions": [
+                      {
+                        "evaluator": {
+                          "type": "gt",
+                          "params": [
+                            0
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ],
+              "for": "0s",
+              "noDataState": "OK",
+              "execErrState": "KeepLast",
+              "labels": {
+                "severity": "warning",
+                "project": "llm-alerts"
+              },
+              "annotations": {
+                "summary": "{{ .Labels.server }}: broken numbers (NaN) in the model output, 3 times or more in 24 h",
+                "description": "Answers can be nonsense. Restart the LLM service. If it comes back, check the GPU: temperature, memory errors, driver."
+              },
+              "isPaused": false,
+              "notification_settings": {
+                "receiver": "callmebot",
+                "group_by": [
+                  "alertname"
+                ],
+                "repeat_interval": "12h"
+              }
+            },
+            {
+              "uid": "llm-wrong-answers",
+              "title": "LlmWrongAnswers",
+              "condition": "C",
+              "data": [
+                {
+                  "refId": "A",
+                  "relativeTimeRange": {
+                    "from": 900,
+                    "to": 0
+                  },
+                  "datasourceUid": "PBFA97CFB590B2093",
+                  "model": {
+                    "refId": "A",
+                    "expr": "((max by (server) (llm_check_failures_in_a_row{check=\"answer\"}) >= 2) unless on (server) (max by (server) (llm_check_last_result_timestamp_seconds{check=\"answer\"}) < max by (server) (node_boot_time_seconds)) unless on (server) (time() - max by (server) (llm_check_last_run_timestamp_seconds{check=\"answer\"}) > 1800)) or on (server) (0 * max by (server) (llm_check_failures_in_a_row{check=\"answer\"}))",
+                    "instant": true,
+                    "range": false,
+                    "intervalMs": 15000,
+                    "maxDataPoints": 43200
+                  }
+                },
+                {
+                  "refId": "C",
+                  "relativeTimeRange": {
+                    "from": 0,
+                    "to": 0
+                  },
+                  "datasourceUid": "__expr__",
+                  "model": {
+                    "refId": "C",
+                    "type": "threshold",
+                    "expression": "A",
+                    "conditions": [
+                      {
+                        "evaluator": {
+                          "type": "gt",
+                          "params": [
+                            0
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ],
+              "for": "0s",
+              "noDataState": "OK",
+              "execErrState": "KeepLast",
+              "labels": {
+                "severity": "critical",
+                "project": "llm-alerts"
+              },
+              "annotations": {
+                "summary": "{{ .Labels.server }}: the test question failed 2 times or more in a row",
+                "description": "Do not trust this model now. Ask it something yourself and restart the LLM service. If it stays wrong, go back to the last setup that worked. This ends with the next right answer to the test question, at the earliest about 10 quiet minutes after the restart."
+              },
+              "isPaused": false,
+              "notification_settings": {
+                "receiver": "callmebot",
+                "group_by": [
+                  "alertname"
+                ],
+                "repeat_interval": "4h"
+              }
+            },
+            {
+              "uid": "llm-check-not-running",
+              "title": "LlmCheckNotRunning",
+              "condition": "C",
+              "data": [
+                {
+                  "refId": "A",
+                  "relativeTimeRange": {
+                    "from": 900,
+                    "to": 0
+                  },
+                  "datasourceUid": "PBFA97CFB590B2093",
+                  "model": {
+                    "refId": "A",
+                    "expr": "((max by (server) (llm_server_up) == 1) unless on (server) ((time() - min by (server) (llm_check_last_run_timestamp_seconds) < 1800) and on (server) (sum by (server) (llm_check_read_ok) == 2))) or on (server) (0 * max by (server) (llm_server_up))",
+                    "instant": true,
+                    "range": false,
+                    "intervalMs": 15000,
+                    "maxDataPoints": 43200
+                  }
+                },
+                {
+                  "refId": "C",
+                  "relativeTimeRange": {
+                    "from": 0,
+                    "to": 0
+                  },
+                  "datasourceUid": "__expr__",
+                  "model": {
+                    "refId": "C",
+                    "type": "threshold",
+                    "expression": "A",
+                    "conditions": [
+                      {
+                        "evaluator": {
+                          "type": "gt",
+                          "params": [
+                            0
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ],
+              "for": "30m",
+              "noDataState": "OK",
+              "execErrState": "KeepLast",
+              "labels": {
+                "severity": "warning",
+                "project": "llm-alerts"
+              },
+              "annotations": {
+                "summary": "{{ .Labels.server }}: the LLM runs, but the check on the server does not, or it cannot read the logs",
+                "description": "Log errors and wrong answers may go unnoticed now. On the server look for the timer of the check: systemctl list-timers. If it runs, a part of a log was lost in the last hour: then this ends by itself."
+              },
+              "isPaused": false,
+              "notification_settings": {
+                "receiver": "callmebot",
+                "group_by": [
+                  "alertname"
+                ],
+                "repeat_interval": "12h"
+              }
             }
           ]
         }
