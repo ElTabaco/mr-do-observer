@@ -67,6 +67,26 @@ CHECK_RUNS = ("(time() - min by (server) (llm_check_last_run_timestamp_seconds) 
 NOT_RUNNING = (f"((max by (server) (llm_server_up) == 1) unless on (server) ({CHECK_RUNS})) "
                "or on (server) (0 * max by (server) (llm_server_up))")
 
+# The engine hangs, in three ways:
+# NO_ANSWER  the service runs, but neither /metrics nor /slots answers (a llama-server router, "none", refuses both and
+#            is healthy).
+# NO_ENGINE  the service runs, but /props gives no answer. Strata refuses it while its engine is dead or loads, although
+#            its front-end still answers /metrics. An engine that it unloaded on purpose is healthy: /props answers.
+# STUCK      a slot is busy and no token value of the server moves. Strata shows nothing while a request runs, so the
+#            window and the wait together, 20 min, have to be longer than its longest answer.
+SERVICE_RUNS = 'max by (server) (node_systemd_unit_state{name=~"(llama|strata)-server[.]service",state="active"}) == 1'
+FRESH = "time() - max by (server) (llm_model_info_last_run_timestamp_seconds) < 300"
+NO_ANSWER = (f'({SERVICE_RUNS}) unless on (server) (max by (server) (up{{job="llm-llamacpp"}}) == 1) '
+             'unless on (server) llm_slot_processing unless on (server) llm_model_info{model_file="none"}')
+NO_ENGINE = f"({SERVICE_RUNS}) and on (server) (max by (server) (llm_server_up) == 0) and on (server) ({FRESH})"
+MOVED = " ".join(f"unless on (server) (max by (server) (changes({m}[5m])) > 0)" for m in (
+    "llm_slot_context_tokens", "llm_slot_decoded_tokens",
+    "llamacpp:prompt_tokens_total", "llamacpp:tokens_predicted_total"))
+STUCK = f"(max by (server) (min_over_time(llm_slot_processing[5m])) == 1) and on (server) ({FRESH}) {MOVED}"
+# A hang on the question of the on-server check is told by LlmWrongAnswers.
+HANGS = (f"(({NO_ANSWER}) or ({NO_ENGINE}) or ({STUCK})) unless on (server) (({WRONG}) > 0) "
+         "or on (server) (0 * max by (server) (llm_server_up))")
+
 # ---------------------------------------------------------------------------------------------
 # The rule table. keep = keep firing for this long after the last hit; paused=True switches a rule off.
 RULES = [
@@ -82,6 +102,11 @@ RULES = [
          summary="the LLM values are missing or older than 5 minutes",
          description="The other LLM alerts are blind for this server. On the server run: "
                      "systemctl status llm-model-info.timer llm-model-info.service"),
+    dict(uid="llm-hangs", title="LlmHangs", expr=HANGS, wait="15m", severity="critical",
+         summary="the LLM service runs, but its engine does not answer, or a request makes no progress",
+         description="On the server restart the active service: strata-server if it is active, otherwise llama-server. "
+                     "If it hangs again, reboot and check the GPU: nvidia-smi (AMD: amd-smi). An answer that takes "
+                     "over 20 min can look the same."),
     # From the check that runs on the server every 5 minutes (llm_check_* metrics).
     dict(uid="llm-log-errors", title="LlmLogErrors", expr=LOG_ERRORS, wait="0s", keep="1h", severity="critical",
          summary='new log entries of kind "{{ .Labels.kind }}" (check "{{ .Labels.check }}")',
