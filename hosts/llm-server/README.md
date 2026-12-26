@@ -229,7 +229,8 @@ llama-server router without a model of its own, and values that are over 300 s o
 Same for all rules: interval 1 min, no data = OK (`noDataState: OK`), Prometheus not reachable = the last state stays
 (`execErrState: KeepLast`), one message per rule for all servers (`group_by: alertname`). Grafana's defaults apply for
 the rest: a new alert waits 30 s for others, changes of the same rule are sent at most every 5 min. So a RESOLVED message
-arrives 1 to 7 min after the end; it also comes when the server is switched off.
+arrives 1 to 7 min after the end. It also comes when the server is switched off, also in the extra hour of a rule that stays
+on (`LlmFarTooSlow`: up to 15 min later, because it looks back 10 min).
 
 Not covered:
 
