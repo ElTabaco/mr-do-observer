@@ -1,9 +1,10 @@
-# LLM server monitoring (exporters + Grafana dashboard)
+# LLM server monitoring (exporters, Grafana dashboard, alerts)
 
 Grafana dashboard **LLM Servers / LLM Server Overview** (`uid: llm-server-overview`) shows, per LLM
 server: the served model, tokens/s, GPU and host metrics. The LLM servers run outside k3s, so the
 exporters are installed on each host with `install-exporters.sh`; Prometheus scrapes them as
-targets that are kept outside Git ([Prometheus targets](#prometheus-targets)).
+targets that are kept outside Git ([Prometheus targets](#prometheus-targets)). Grafana sends a WhatsApp message when a
+server has a problem ([Alerts](#alerts)).
 
 ## Components
 
@@ -199,3 +200,104 @@ Do not hand-edit the ConfigMap. Change `scripts/gen-llm-server-dashboard.py`, th
 ```bash
 python3 scripts/gen-llm-server-dashboard.py > kubernetes/grafana/dashboard-llm-server-configmap.yml
 ```
+
+## Alerts
+
+Grafana checks every LLM server once a minute and sends a WhatsApp message when something is wrong, and a RESOLVED
+message when it is over. The rules are made per label `server`: a server that Prometheus scrapes is covered, a new one
+needs no new rule. A server that is switched off raises no alert.
+
+Route: rule → contact point `callmebot` (webhook, no change of the notification policies) → `callmebot-relay`
+(namespace `monitoring`, port 8080) → CallMeBot → WhatsApp.
+
+### Rules
+
+Folder `LLM Alerts`, group `llm-alerts`. The rules are in the table of `scripts/gen-llm-alerts.py`.
+
+| Rule (uid) | Fires when | Basis of the limit | Wait | Metrics | Severity, repeat |
+|---|---|---|---|---|---|
+| `LlmRunningWithoutGpu` (`llm-no-gpu`) | a model runs, but all GPUs together have 4 GB or less in use, or no GPU value arrives | with a model loaded 25 GB or more were in use, without one under 0.1 GB | 5 min | `llm_model_info`, `llm_model_sleeping`, `llm_model_info_last_run_timestamp_seconds`, `llm_server_up`, `nvidia_smi_memory_used_bytes`, `llm_gpu_memory_used_bytes` | critical, 4 h |
+| `LlmFarTooSlow` (`llm-far-too-slow`) | under 15 tokens/s over the last 10 min, with more than 20 s of writing, and never more than one request at a time in the last 20 min | on the CPU 9 tokens/s, normal 65 or more; 20 gave one false alarm (19.3 with an old model under load) | 5 min, then on for 1 h after the last slow value | `llamacpp:tokens_predicted_total`, `llamacpp:tokens_predicted_seconds_total`, `llamacpp:requests_processing` | warning, 12 h |
+| `LlmMetricsStale` (`llm-metrics-stale`) | node-exporter answers, but the values of `llm-model-info` are over 300 s old or were never written | the timer runs every 10 s; normal age under 30 s | 5 min | `llm_model_info_last_run_timestamp_seconds`, `up{job="llm-node"}` | warning, 12 h |
+
+Checked against 30 days of data of two servers (2026-12-26): the first two rules fire once each, for a real loss of the
+GPU on 2026-12-15, the third never.
+
+`LlmRunningWithoutGpu` does not judge an engine that is stopped or loading, one that unloaded its model after idling, a
+llama-server router without a model of its own, and values that are over 300 s old (then `LlmMetricsStale` fires).
+
+Same for all rules: interval 1 min, no data = OK (`noDataState: OK`), Prometheus not reachable = the last state stays
+(`execErrState: KeepLast`), one message per rule for all servers (`group_by: alertname`). Grafana's defaults apply for
+the rest: a new alert waits 30 s for others, changes of the same rule are sent at most every 5 min. So a RESOLVED message
+arrives 1 to 7 min after the end; it also comes when the server is switched off.
+
+Not covered:
+
+- a server or an engine that is off or down (on-demand servers are off most of the time);
+- a model that needs 4 GB GPU memory or less: `LlmRunningWithoutGpu` would fire all the time, so set a lower limit in
+  the script first;
+- models that a llama-server router starts itself (`/props` of the router names no model);
+- low speed on a server that always has two or more requests at once.
+
+### Files and values
+
+| File | Content |
+|---|---|
+| `scripts/gen-llm-alerts.py` | the rule table; writes the next file and the two checksums |
+| `kubernetes/grafana/alerting-llm-configmap.yml` | ConfigMap `grafana-alerting-llm`, key `llm-alerts.yaml` (generated) |
+| `kubernetes/grafana/alerting-configmap.yml` | ConfigMap `grafana-alerting`: contact point `callmebot` and the Jellyfin rules (`scripts/gen-jellyfin-monitoring.py`) |
+| `kubernetes/grafana/deployment.yml` | mounts both ConfigMaps as one projected volume at `/etc/grafana/provisioning/alerting`; annotation `checksum/alerting`; strategy `Recreate`; user 472 |
+| `kubernetes/grafana/callmebot-relay-configmap.yml` | `relay.py`, mounted at `/app/relay.py` |
+| `kubernetes/grafana/callmebot-relay.yml` | relay Deployment (user 65534), Service and NetworkPolicy, port 8080; annotation `checksum/relay` |
+| `scripts/test-llm-alerts.py`, `scripts/test-callmebot-relay.py` | tests of the rules and of the relay |
+
+| Value of the relay | Default | Meaning |
+|---|---|---|
+| `CALLMEBOT_URLS` (env, from the Secret `callmebot-relay`, key `urls`, not in Git) | – | one URL template per line, `{text}` = the message |
+| `TIMEOUT` | 20 s | for one target |
+| `PAUSE` | 3 s | between two targets |
+| `DEADLINE` | 25 s | for all targets; Grafana drops the call after 30 s |
+| `MAX_ALERTS`, `MAX_LEN` | 5, 900 | alerts per message, characters per message. The same instructions come only once, and the last line says how many alerts are not shown: `... and 3 more not shown` |
+| `REFUSED` | `invalid`, `error`, `not allowed`, `not authori` | words in an answer with HTTP 200 that mean: not sent |
+
+An answer with HTTP 200 in other words counts as sent. If `queued` is missing in it, the log shows its first 80 characters:
+`HTTP 200 ok, but in unknown words: ...`. If that was a refusal, add its words to `REFUSED`. The key and the phone number are
+never logged: in such an answer `#` stands for every number and every value of the URL, and of an error the log has only the
+kind and the number (`HTTPError 500`, `ConnectionRefusedError 111`). The log names a target by its number: 0 is the first
+line of the Secret.
+
+The relay remembers nothing between two posts. It answers 200 when at least one target took the message, and 502 when none
+did. After a 502 Grafana posts again every 5 min what is true then:
+
+- FIRING while the alert is active. If it ends before a target took the FIRING, nothing is sent, no RESOLVED either;
+- RESOLVED until a target takes it.
+
+So with one target a message comes up to 5 min after CallMeBot works again, and an alert that began in the failure and is
+over by then is never told. With two targets each message goes once to both. A target that fails at that moment misses the
+message if the other one took it, and gets the next one: a new alert, RESOLVED, or the repeat after 4 h or 12 h.
+
+A target that refuses for good does not disturb the other one. If it is the only one, nothing arrives, and it is called
+every 5 min for each firing group. Look at the relay log (`target 1: HTTP 200 refused [...]`,
+`not delivered to target(s) [1]`) and repair or remove that line of the Secret.
+
+### Change a rule
+
+Do not edit the ConfigMap. Change the table in `scripts/gen-llm-alerts.py`, then:
+
+```bash
+python3 scripts/gen-llm-alerts.py
+PROMTOOL=<folder>/promtool python3 scripts/test-llm-alerts.py     # PyYAML; promtool of Prometheus 3.13.1
+python3 scripts/test-callmebot-relay.py                           # after a change of the relay
+```
+
+Grafana reads alert files, and the relay its code, only at start. The checksums in the pod annotations change with the
+files, so Argo CD restarts the pod by itself. Run `gen-llm-alerts.py` also after `gen-jellyfin-monitoring.py` and after an
+edit of the relay: the test fails when a checksum is old. During the restart Grafana is away for about a minute.
+
+### Switch an alert off, or roll back
+
+- One rule: add `paused=True` to its line in the table (`isPaused: true` in the file), run the script, commit.
+- Everything: a plain `git revert` is not enough. Grafana only adds and updates rules from files, so the rules would stay in
+  its database and keep firing. First set `RULES = []` and
+  `DELETED_RULES = ["llm-no-gpu", "llm-far-too-slow", "llm-metrics-stale"]` in the script, run it and commit (the file then
+  has only `deleteRules`). When Grafana has restarted and the folder `LLM Alerts` is empty, revert the commits.
