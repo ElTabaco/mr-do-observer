@@ -206,9 +206,9 @@ class FarTooSlow(Scenario):
                     m31=[], m36=[], m39=[], m50=[])
 
     def test_two_long_requests_in_parallel(self):
-        # Each request gets a share of the speed: load, not a fault. Also right after one of them has ended.
+        # Each request gets a share of the speed: load, not a fault. Also while the last 10 min still hold that time.
         both = {"tokens": 300, "seconds": 30, "requests": 2}
-        self.firing(server(ALPHA, (30, {}), (30, both), (30, {})), m36=[], m45=[], m59=[], m62=[], m70=[])
+        self.firing(server(ALPHA, (30, {}), (30, both), (30, IDLE)), m36=[], m45=[], m59=[], m62=[], m67=[], m69=[])
 
     def test_15_tokens_per_second_is_the_limit(self):
         self.firing(server(ALPHA, (30, {"tokens": 226})), m29=[])
